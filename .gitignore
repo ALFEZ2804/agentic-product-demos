@@ -3,3 +3,12 @@ node_modules/
 *.log
 dist/
 .DS_Store
+
+# Python / motor portado
+.venv/
+__pycache__/
+*.pyc
+
+# Sesión de login capturada y capturas de la demo — NO subir
+auth_state.json
+shots/

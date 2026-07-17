@@ -1,0 +1,13 @@
+# ── Voz en tiempo real (pipecat) + proveedores ──
+# Stack validado con la oferta de Karumi: STT Deepgram, TTS ElevenLabs,
+# LLM Anthropic, transporte Daily, VAD Silero (para el barge-in).
+pipecat-ai[daily,deepgram,anthropic,elevenlabs,silero]
+
+# ── Motor (portado de Node → Python) ──
+playwright              # automatizar el navegador (equivalente a lo que ya tenías)
+beautifulsoup4          # serializar/limpiar el DOM (equivalente a cheerio)
+httpx                   # fetch async de páginas en el explorer (equivalente a fetch)
+anthropic               # SDK de Claude (planner: structured outputs + adaptive thinking)
+
+# ── Utilidades ──
+python-dotenv           # cargar el .env
