@@ -1,0 +1,9 @@
+# Dependencias SOLO de la interfaz web (para el despliegue en Railway).
+# Deja fuera pipecat a propósito: es enorme y aún no interviene en la web.
+fastapi
+uvicorn[standard]
+playwright
+beautifulsoup4
+anthropic
+python-dotenv
+httpx

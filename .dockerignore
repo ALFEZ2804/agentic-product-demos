@@ -1,0 +1,9 @@
+.git/
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+shots/
+auth_state.json
+.env
+*.docx

@@ -1,11 +1,10 @@
 # Explorador: dada una URL, RENDERIZA la app con Playwright y la explora NAVEGANDO POR
 # CLIC — lee los elementos de navegación reales (que en apps modernas son botones onClick,
-# no <a href>), hace clic en cada sección y serializa su contenido. Devuelve las vistas
-# listas para el planificador.
+# no <a href>), hace clic en cada sección y serializa su contenido.
 #
-# Por qué así: metric-master-suite (y las SPA en general) no exponen rutas por enlaces;
-# la navegación es estado de React. "Descubrir rutas por href" no encuentra nada. Aquí
-# imitamos a una persona: leemos el menú y clicamos.
+# `explore_on_page` trabaja sobre un navegador YA abierto (lo usa la interfaz web, que
+# necesita ir emitiendo frames del mismo navegador). `explore_app` es el envoltorio que
+# abre y cierra su propio navegador (uso por CLI / pruebas).
 
 import re
 from urllib.parse import urlparse
@@ -23,7 +22,6 @@ def _clean(text):
 
 
 # Renderiza una URL en un navegador ya abierto y devuelve el HTML tras ejecutar el JS.
-# Espera a que el contenedor raíz tenga texto (la SPA ya se pintó) + un margen.
 async def render_html(page, url, settle_ms=1200):
     await page.goto(url, wait_until="domcontentloaded", timeout=60000)
     try:
@@ -81,7 +79,7 @@ def serialize(html):
         if t and len(t) <= 40:
             btns.append(t)
     if btns:
-        uniq = list(dict.fromkeys(btns))[:20]  # dedupe preservando orden
+        uniq = list(dict.fromkeys(btns))[:20]
         out.append("BOTONES/ACCIONES: " + " | ".join(uniq))
 
     fields = []
@@ -118,8 +116,37 @@ def serialize(html):
     return "\n\n".join(out)
 
 
-# Explora una app: renderiza el inicio, descubre el menú, y CLICA cada sección para
-# serializar su contenido. Un solo navegador vivo, como haría una persona.
+# Explora sobre un navegador YA abierto: renderiza el inicio, descubre el menú y CLICA
+# cada sección para serializar su contenido. Devuelve las vistas + el menú detectado.
+async def explore_on_page(page, base_url):
+    home_html = await render_html(page, base_url)
+    base = page.url
+    nav_labels = await _discover_nav_labels(page)
+
+    pages = [
+        f"PÁGINA DE INICIO ({urlparse(base).path})\n"
+        "ELEMENTOS DE NAVEGACIÓN (clicables; usa EXACTAMENTE estos textos como target de 'navigate'):\n"
+        + ("\n".join(f"- {label}" for label in nav_labels) or "(ninguno detectado)")
+        + "\n\n"
+        + serialize(home_html)
+    ]
+
+    for label in nav_labels[:6]:
+        loc = await resolve_label(page, label)
+        if not loc:
+            continue
+        try:
+            await loc.click(timeout=8000)
+            await page.wait_for_timeout(1500)
+            html = await page.content()
+            pages.append(f"SECCIÓN '{label}':\n" + serialize(html))
+        except Exception:
+            pass
+
+    return {"pages": pages, "nav_labels": nav_labels}
+
+
+# Envoltorio: abre su propio navegador, explora y lo cierra (CLI / pruebas).
 async def explore_app(base_url, headless=True, storage_state=None):
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=headless)
@@ -128,31 +155,6 @@ async def explore_app(base_url, headless=True, storage_state=None):
         )
         page = await ctx.new_page()
         try:
-            home_html = await render_html(page, base_url)
-            base = page.url
-            nav_labels = await _discover_nav_labels(page)
-
-            pages = [
-                f"PÁGINA DE INICIO ({urlparse(base).path})\n"
-                "ELEMENTOS DE NAVEGACIÓN (clicables; usa EXACTAMENTE estos textos como target de 'navigate'):\n"
-                + ("\n".join(f"- {label}" for label in nav_labels) or "(ninguno detectado)")
-                + "\n\n"
-                + serialize(home_html)
-            ]
-
-            # Clica cada sección para que Claude vea su contenido real.
-            for label in nav_labels[:6]:
-                loc = await resolve_label(page, label)
-                if not loc:
-                    continue
-                try:
-                    await loc.click(timeout=8000)
-                    await page.wait_for_timeout(1500)  # deja que la SPA pinte la vista
-                    html = await page.content()
-                    pages.append(f"SECCIÓN '{label}':\n" + serialize(html))
-                except Exception:
-                    pass  # sección no clicable/estable: la omitimos
-
-            return {"pages": pages, "nav_labels": nav_labels}
+            return await explore_on_page(page, base_url)
         finally:
             await browser.close()

@@ -6,8 +6,12 @@ pipecat-ai[daily,deepgram,anthropic,elevenlabs,silero]
 # ── Motor (portado de Node → Python) ──
 playwright              # automatizar el navegador (equivalente a lo que ya tenías)
 beautifulsoup4          # serializar/limpiar el DOM (equivalente a cheerio)
-httpx                   # fetch async de páginas en el explorer (equivalente a fetch)
+httpx                   # utilidades HTTP
 anthropic               # SDK de Claude (planner: structured outputs + adaptive thinking)
+
+# ── Interfaz web (pega URL → míralo) ──
+fastapi                 # servidor + WebSocket
+uvicorn[standard]       # servidor ASGI (incluye websockets)
 
 # ── Utilidades ──
 python-dotenv           # cargar el .env
