@@ -81,6 +81,10 @@ SYSTEM = "\n".join([
     "  resultados. No busques términos inventados que no van a existir.",
     "- NO elijas campos ni botones que no se vean en la captura (p.ej. buscadores ocultos tras un icono).",
     "- Prefiere acciones seguras y NO destructivas. NUNCA envíes formularios reales, borres datos ni emails.",
+    "- COBERTURA: recorre las secciones PRINCIPALES del menú en su orden natural (de arriba a",
+    "  abajo). Empieza por las secciones de contenido/datos más relevantes (suelen ser las",
+    "  primeras del menú) y NO te saltes una sección de primer nivel evidente para pasar a otra",
+    "  posterior. Un buen tour toca VARIAS secciones clave (idealmente 5-8 si existen), no una o dos.",
     "- La narración es lo que se diría en voz alta: breve y humana.",
 ])
 
@@ -117,5 +121,8 @@ async def plan_demo(pages, shots=None):
         data = json.loads(text)
     except json.JSONDecodeError:
         data = json.loads(text[text.index("{"): text.rindex("}") + 1])
-    data["_usage"] = msg.usage
+    data["_usage"] = {  # dict serializable (no el objeto Usage, que rompe json.dumps)
+        "input_tokens": getattr(msg.usage, "input_tokens", None),
+        "output_tokens": getattr(msg.usage, "output_tokens", None),
+    }
     return data

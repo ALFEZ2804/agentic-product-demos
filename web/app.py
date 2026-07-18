@@ -6,22 +6,22 @@
 # El motor es GENÉRICO: funciona con la URL que se le dé.
 
 import asyncio
+import contextlib
 import os
 import time
 from pathlib import Path
 
 from dotenv import load_dotenv
-
-load_dotenv()  # ANTHROPIC_API_KEY (y demás) antes de importar el planner
-
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from playwright.async_api import async_playwright
 
-from engine.explorer import explore_on_page
-from engine.executor import execute_on_page, _origin
-from engine.planner import plan_demo
 from engine.cursor import CURSOR_SCRIPT
+from engine.executor import _origin, execute_on_page
+from engine.explorer import explore_on_page
+from engine.planner import plan_demo
+
+load_dotenv()  # carga ANTHROPIC_API_KEY del .env; el planner crea el cliente de forma perezosa
 
 app = FastAPI()
 STATIC = Path(__file__).parent / "static"
@@ -75,10 +75,8 @@ async def ws_generate(ws: WebSocket):
     except WebSocketDisconnect:
         pass
     except Exception as e:  # noqa: BLE001
-        try:
+        with contextlib.suppress(Exception):
             await ws.send_json({"type": "error", "text": str(e)})
-        except Exception:
-            pass
 
 
 # --- Fase 2: reproducir el journey ya generado ---
@@ -96,15 +94,18 @@ async def ws_play(ws: WebSocket):
     except WebSocketDisconnect:
         pass
     except Exception as e:  # noqa: BLE001
-        try:
+        with contextlib.suppress(Exception):
             await ws.send_json({"type": "error", "text": str(e)})
-        except Exception:
-            pass
 
 
 async def run_play(url, steps, ws):
+    # Un solo WebSocket lo escriben dos productores (frames del screencast + narración/
+    # resultados). Starlette NO serializa envíos concurrentes -> lock para no solaparlos.
+    send_lock = asyncio.Lock()
+
     async def send(msg):
-        await ws.send_json(msg)
+        async with send_lock:
+            await ws.send_json(msg)
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
@@ -116,21 +117,23 @@ async def run_play(url, steps, ws):
 
         cdp = await ctx.new_cdp_session(page)
         last = {"t": 0.0}
+        frame_tasks = set()  # guardamos las tasks de frames (si no, el GC puede matarlas)
 
         async def on_frame(params):
             now = time.monotonic()
             if now - last["t"] >= FRAME_MIN_INTERVAL:
                 last["t"] = now
-                try:
+                with contextlib.suppress(Exception):
                     await send({"type": "frame", "data": params["data"]})
-                except Exception:
-                    pass
-            try:
+            with contextlib.suppress(Exception):
                 await cdp.send("Page.screencastFrameAck", {"sessionId": params["sessionId"]})
-            except Exception:
-                pass
 
-        cdp.on("Page.screencastFrame", lambda params: asyncio.create_task(on_frame(params)))
+        def _spawn_frame(params):
+            t = asyncio.create_task(on_frame(params))
+            frame_tasks.add(t)
+            t.add_done_callback(frame_tasks.discard)
+
+        cdp.on("Page.screencastFrame", lambda params: _spawn_frame(params))
 
         try:
             await cdp.send("Page.startScreencast", {
@@ -146,8 +149,8 @@ async def run_play(url, steps, ws):
         except Exception as e:  # noqa: BLE001
             await send({"type": "error", "text": str(e)})
         finally:
-            try:
+            for t in list(frame_tasks):  # corta los envíos de frames pendientes al terminar
+                t.cancel()
+            with contextlib.suppress(Exception):
                 await cdp.send("Page.stopScreencast")
-            except Exception:
-                pass
             await browser.close()

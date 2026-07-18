@@ -1,0 +1,11 @@
+line-length = 100
+target-version = "py312"
+
+[lint]
+# E/F errores base, I imports, UP pyupgrade, B bugbear, ASYNC lints async, SIM simplificaciones
+select = ["E", "F", "I", "UP", "B", "ASYNC", "SIM"]
+
+[lint.per-file-ignores]
+# Ficheros con JS embebido (_NAV_JS) y/o el prompt SYSTEM largo en español: E501 no aporta ahí.
+"engine/explorer.py" = ["E501"]
+"engine/planner.py" = ["E501"]

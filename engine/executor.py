@@ -5,14 +5,14 @@
 # narración ANTES y el resultado (ok/fallo) DESPUÉS. `run_demo` es el envoltorio CLI.
 
 import asyncio
+import contextlib
 import os
 from urllib.parse import urlparse
 
 from playwright.async_api import async_playwright
 
-from .explorer import explore_on_page
+from .cursor import CURSOR_SCRIPT, glide_to, human_click, place_cursor, resolve_or_reveal
 from .planner import plan_demo
-from .cursor import CURSOR_SCRIPT, glide_to, place_cursor, resolve_label, human_click
 
 
 def _origin(url):
@@ -28,7 +28,7 @@ async def _apply_action(page, step, origin, state):
     value = step.get("value") or ""
 
     if action_type == "navigate":
-        loc = await resolve_label(page, target)
+        loc = await resolve_or_reveal(page, target, state)  # despliega submenús si hace falta
         if loc:
             await human_click(page, loc, state)   # clic robusto (visible + plan B por JS)
             await page.wait_for_timeout(1200)      # deja que la vista se pinte
@@ -64,7 +64,7 @@ async def _apply_action(page, step, origin, state):
         except Exception:
             await field.select_option(label=str(value))
     elif action_type == "click":
-        loc = await resolve_label(page, target)
+        loc = await resolve_or_reveal(page, target, state)
         if not loc:
             raise ValueError(f"no encontré el botón {target!r}")
         await human_click(page, loc, state)
@@ -128,10 +128,8 @@ async def run_demo(base_url, headless=True, shot_dir=None, on_step=None, storage
                 ok = False
                 error = str(e).split("\n")[0]
             if shot_dir:
-                try:
+                with contextlib.suppress(Exception):
                     await page.screenshot(path=f"{shot_dir}/step-{i + 1:02d}.png")
-                except Exception:
-                    pass
             results.append({"i": i, "step": step, "ok": ok, "error": error})
             if on_step:
                 on_step({"i": i, "step": step, "ok": ok, "error": error})

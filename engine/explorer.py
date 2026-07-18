@@ -7,6 +7,7 @@
 # abre y cierra su propio navegador (uso por CLI / pruebas).
 
 import base64
+import contextlib
 import hashlib
 import logging
 import re
@@ -15,7 +16,7 @@ from urllib.parse import urlparse
 from bs4 import BeautifulSoup
 from playwright.async_api import async_playwright
 
-from .cursor import resolve_label, human_click
+from .cursor import human_click, resolve_or_reveal
 
 log = logging.getLogger(__name__)
 
@@ -47,15 +48,13 @@ async def _shot(page):
 # Renderiza una URL en un navegador ya abierto y devuelve el HTML tras ejecutar el JS.
 async def render_html(page, url, settle_ms=1200):
     await page.goto(url, wait_until="domcontentloaded", timeout=60000)
-    try:
+    with contextlib.suppress(Exception):
         await page.wait_for_function(
             "() => { const el = document.querySelector('#root') || document.querySelector('#app')"
             " || document.querySelector('#__next') || document.body;"
             " return !!(el && el.innerText && el.innerText.trim().length > 0); }",
             timeout=8000,
         )
-    except Exception:
-        pass
     await page.wait_for_timeout(settle_ms)
     return await page.content()
 
@@ -103,8 +102,10 @@ async def _main_text(page):
 
 # Tras un clic, espera a que el texto de la región principal cambie (SPA pintando la
 # vista nueva) en vez de confiar en un tiempo fijo. Nunca lanza.
-async def _wait_for_content_change(page, before, timeout=4000):
-    try:
+async def _wait_for_content_change(page, before, timeout=4000):  # noqa: ASYNC109  timeout de Playwright
+    # Si salta la excepción puede ser una sección que reutiliza el mismo texto, o una
+    # espera agotada; seguimos igualmente y serializamos lo que haya.
+    with contextlib.suppress(Exception):
         await page.wait_for_function(
             "(prev) => {"
             " const el = document.querySelector('main, [role=main], #content, .content') || document.body;"
@@ -114,10 +115,6 @@ async def _wait_for_content_change(page, before, timeout=4000):
             arg=before,
             timeout=timeout,
         )
-    except Exception:
-        # Puede ser una sección que reutiliza el mismo texto, o una espera agotada;
-        # seguimos igualmente y serializamos lo que haya.
-        pass
     await page.wait_for_timeout(250)  # pequeño margen para renders tardíos
 
 
@@ -205,7 +202,7 @@ async def explore_on_page(page, base_url):
     seen_hashes = {_hash(home_serialized)}  # evita secciones duplicadas del inicio
 
     for label in nav_labels[:6]:
-        loc = await resolve_label(page, label)
+        loc = await resolve_or_reveal(page, label)  # despliega grupos plegables si hace falta
 
         # Fallback: si el label no aparece puede que un clic previo nos sacara de la
         # vista con menú (asistente, modal, <a href> real). Volvemos a inicio y
@@ -213,7 +210,7 @@ async def explore_on_page(page, base_url):
         if not loc:
             log.debug("label %r no encontrado; re-render de inicio y reintento", label)
             await render_html(page, base_url)
-            loc = await resolve_label(page, label)
+            loc = await resolve_or_reveal(page, label)
         if not loc:
             log.debug("label %r sigue sin encontrarse; se omite", label)
             continue

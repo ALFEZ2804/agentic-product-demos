@@ -2,10 +2,15 @@
 # en cursor.js. Aquí lo cargamos e inyectamos, y ofrecemos los ayudantes que lo orquestan:
 # localizar elementos por texto (solo VISIBLES) y hacer un clic robusto (con plan B por JS).
 
+import contextlib
 from pathlib import Path
 
 # Contenido de cursor.js: se inyecta con page.add_init_script(CURSOR_SCRIPT).
 CURSOR_SCRIPT = (Path(__file__).parent / "cursor.js").read_text(encoding="utf-8")
+
+# reveal.js: expresión (una función flecha) que se pasa a page.evaluate(_REVEAL_JS, label)
+# para desplegar el grupo plegable que contiene un ítem oculto del menú (ver el propio .js).
+_REVEAL_JS = (Path(__file__).parent / "reveal.js").read_text(encoding="utf-8")
 
 
 # Localiza un elemento clicable por su TEXTO, probando por rol accesible y por texto exacto,
@@ -35,14 +40,54 @@ async def resolve_label(page, label):
     return None
 
 
+# Intenta DESPLEGAR el grupo plegable que contiene 'label' con un clic HUMANO: _REVEAL_JS
+# marca la cabecera del grupo (sin clicarla) y aquí deslizamos el cursor hasta ella y la
+# clicamos de verdad, para que se vea el ratón abrir el submenú. Devuelve True si desplegó.
+async def reveal(page, label, state=None):
+    try:
+        marked = bool(await page.evaluate(_REVEAL_JS, label))
+    except Exception:
+        return False
+    if not marked:
+        return False
+    header = page.locator('[data-demo-reveal="1"]').first
+    try:
+        await human_click(page, header, state)  # cursor -> cabecera -> clic visible
+        await page.wait_for_timeout(500)          # deja que la animación de despliegue termine
+        return True
+    except Exception:
+        return False
+    finally:
+        with contextlib.suppress(Exception):
+            await page.evaluate(
+                "document.querySelectorAll('[data-demo-reveal]')"
+                ".forEach((e) => e.removeAttribute('data-demo-reveal'))"
+            )
+
+
+# Localiza por texto; si no está visible, intenta desplegar su grupo (con cursor) y reintenta.
+# Es lo que hace que entren ítems anidados (p.ej. Assets/Forms bajo "Components").
+async def resolve_or_reveal(page, label, state=None):
+    loc = await resolve_label(page, label)
+    if loc:
+        return loc
+    # ¿Ítem dentro de un grupo plegable? Desplegar y reintentar, SIN espera fija (lo oculto
+    # no es que vaya tarde: hay que abrir su grupo). Si reveal no aplica, devuelve False.
+    if await reveal(page, label, state):
+        loc = await resolve_label(page, label)
+        if loc:
+            return loc
+    # No era anidado: quizá la vista aún se estaba pintando tras navegar. Reintento breve.
+    await page.wait_for_timeout(400)
+    return await resolve_label(page, label)
+
+
 # Clic "humano": desliza el cursor hasta el elemento y clica. Si el clic normal falla por
 # accionabilidad (algo encima, no estable...), cae a un clic por JavaScript (el.click()),
 # que dispara el evento igualmente. Así entran secciones que antes daban timeout.
 async def human_click(page, locator, state=None):
-    try:
+    with contextlib.suppress(Exception):
         await locator.scroll_into_view_if_needed(timeout=3000)
-    except Exception:
-        pass
     await glide_to(page, locator, state)
     try:
         await locator.click(timeout=4000)
@@ -70,10 +115,8 @@ async def glide_to(page, locator, state):
 async def place_cursor(page, state):
     if not state or state.get("x") is None:
         return
-    try:
+    with contextlib.suppress(Exception):
         await page.evaluate(
             "([x, y]) => window.__placeCursor && window.__placeCursor(x, y)",
             [state["x"], state["y"]],
         )
-    except Exception:
-        pass
