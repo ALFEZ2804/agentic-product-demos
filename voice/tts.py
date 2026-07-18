@@ -22,8 +22,10 @@ def _get_client():
 async def synth(text: str) -> bytes:
     from elevenlabs import VoiceSettings
 
-    voice_id = os.environ.get("ELEVENLABS_VOICE_ID")
-    model = os.environ.get("ELEVENLABS_MODEL", "eleven_flash_v2_5")
+    # `or` (no default posicional): si la var existe pero está VACÍA en el .env
+    # (`ELEVENLABS_VOICE_ID=`), `.get(key, default)` devolvería "" y el synth daría 400.
+    voice_id = os.environ.get("ELEVENLABS_VOICE_ID") or "21m00Tcm4TlvDq8ikWAM"  # default: Rachel
+    model = os.environ.get("ELEVENLABS_MODEL") or "eleven_flash_v2_5"
     stream = _get_client().text_to_speech.convert(
         text=text,
         voice_id=voice_id,

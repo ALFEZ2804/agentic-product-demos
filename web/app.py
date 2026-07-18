@@ -8,6 +8,7 @@
 import asyncio
 import base64
 import contextlib
+import logging
 import os
 import time
 from pathlib import Path
@@ -25,10 +26,14 @@ from voice import tts
 
 load_dotenv()  # carga ANTHROPIC/ELEVENLABS keys del .env; los clientes se crean de forma perezosa
 
+log = logging.getLogger("demo_pilot")
+
 app = FastAPI()
 STATIC = Path(__file__).parent / "static"
 AUTH = "auth_state.json" if os.path.exists("auth_state.json") else None
 FRAME_MIN_INTERVAL = 0.07  # ~14 fps máx al cliente
+TTS_TIMEOUT = 20.0  # s por síntesis: una conexión colgada de ElevenLabs no debe bloquear la demo
+SEND_TIMEOUT = 15.0  # s por envío al WS: un cliente medio-caído no debe congelar la demo entera
 
 
 @app.get("/")
@@ -77,6 +82,7 @@ async def ws_generate(ws: WebSocket):
     except WebSocketDisconnect:
         pass
     except Exception as e:  # noqa: BLE001
+        log.exception("error en el handler de WebSocket")
         with contextlib.suppress(Exception):
             await ws.send_json({"type": "error", "text": str(e)})
 
@@ -96,6 +102,7 @@ async def ws_play(ws: WebSocket):
     except WebSocketDisconnect:
         pass
     except Exception as e:  # noqa: BLE001
+        log.exception("error en el handler de WebSocket")
         with contextlib.suppress(Exception):
             await ws.send_json({"type": "error", "text": str(e)})
 
@@ -106,8 +113,10 @@ async def run_play(url, steps, ws):
     send_lock = asyncio.Lock()
 
     async def send(msg):
+        # wait_for: un cliente medio-caído (socket que ni escribe ni falla) no debe bloquear el lock
+        # —y con él a TODOS los productores (frames + narración)— de forma indefinida.
         async with send_lock:
-            await ws.send_json(msg)
+            await asyncio.wait_for(ws.send_json(msg), timeout=SEND_TIMEOUT)
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
@@ -149,9 +158,14 @@ async def run_play(url, steps, ws):
                 if not text:
                     return i, None
                 async with sem:
-                    with contextlib.suppress(Exception):
-                        return i, base64.b64encode(await tts.synth(text)).decode()
-                return i, None
+                    try:
+                        audio = await asyncio.wait_for(tts.synth(text), timeout=TTS_TIMEOUT)
+                        return i, base64.b64encode(audio).decode()
+                    except asyncio.CancelledError:
+                        raise  # cancelación normal (el cliente se va): no la traguemos
+                    except Exception:  # noqa: BLE001
+                        log.exception("fallo sintetizando la narración del paso %d", i)
+                        return i, None
 
             return dict(await asyncio.gather(*(one(i, s) for i, s in enumerate(steps))))
 
@@ -165,6 +179,7 @@ async def run_play(url, steps, ws):
                     await send({"type": "audio", "i": msg.get("i"), "data": data})
                 await asyncio.sleep(tts.estimate_seconds(msg.get("text") or ""))
 
+        synth_task = None
         try:
             await cdp.send("Page.startScreencast", {
                 "format": "jpeg", "quality": 50, "maxWidth": 960, "maxHeight": 600,
@@ -174,8 +189,10 @@ async def run_play(url, steps, ws):
             synth_task = asyncio.create_task(_pre_synth())  # TTS en paralelo con la carga
             await page.goto(url, wait_until="domcontentloaded", timeout=60000)
             await page.wait_for_timeout(1000)
-            with contextlib.suppress(Exception):
+            try:
                 audios.update(await synth_task)  # si el TTS falla, la demo sigue sin voz
+            except Exception:  # noqa: BLE001
+                log.exception("fallo en la pre-síntesis de audios")
             await send({"type": "status", "text": "Playing the demo…"})
             await execute_on_page(page, {"demo_script": steps}, _origin(url), emit=emit)
             await send({"type": "status", "text": "Demo finished."})
@@ -183,8 +200,16 @@ async def run_play(url, steps, ws):
         except Exception as e:  # noqa: BLE001
             await send({"type": "error", "text": str(e)})
         finally:
-            for t in list(frame_tasks):  # corta los envíos de frames pendientes al terminar
+            pending = [t for t in frame_tasks if not t.done()]  # envíos de frames en vuelo
+            if synth_task and not synth_task.done():  # pre-síntesis aún viva
+                pending.append(synth_task)
+            for t in pending:
                 t.cancel()
+            if pending:
+                # ESPERAR a que la cancelación se complete: sin esto salen "Task was destroyed
+                # but it is pending" y la conexión httpx del TTS puede quedar sin cerrar.
+                # return_exceptions para no propagar los CancelledError esperados.
+                await asyncio.gather(*pending, return_exceptions=True)
             with contextlib.suppress(Exception):
                 await cdp.send("Page.stopScreencast")
             await browser.close()

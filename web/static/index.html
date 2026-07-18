@@ -128,6 +128,12 @@
   const view = $('view'), viewph = $('viewph'), log = $('log');
   let latestFrame = null, rafPending = false;
   let currentAudio = null;  // audio de la narración en curso (para no solapar pasos)
+  function stopVoice() {
+    if (!currentAudio) return;
+    try { currentAudio.pause(); } catch (e) {}
+    if (currentAudio.src && currentAudio.src.startsWith('blob:')) URL.revokeObjectURL(currentAudio.src);
+    currentAudio = null;
+  }
   function paintFrame() {
     rafPending = false;
     if (latestFrame !== null) {
@@ -157,11 +163,18 @@
         $('playstatus').textContent = m.text;
       } else if (m.type === 'audio') {
         try {
-          if (currentAudio) currentAudio.pause();
-          currentAudio = new Audio('data:audio/mpeg;base64,' + m.data);
+          stopVoice();
+          // Reproducimos desde un Blob URL (recurso real, con buffering) en vez de un data: URI
+          // inline: maneja mejor los mp3 y evita URIs gigantes.
+          const bytes = Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0));
+          const objUrl = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
+          currentAudio = new Audio(objUrl);
           currentAudio.volume = 1.0;
+          currentAudio.addEventListener('ended', () => URL.revokeObjectURL(objUrl), { once: true });
           currentAudio.play().catch((err) => {
-            // No lo silenciamos: así vemos la causa real si no suena la voz.
+            // AbortError = interrupción normal al saltar de paso (stopVoice pausó un play pendiente): no es fallo.
+            if (err && err.name === 'AbortError') return;
+            // El resto NO se silencia: así vemos la causa real si no suena la voz.
             console.warn('audio play blocked:', err && err.name, err && err.message);
             if (err && err.name === 'NotAllowedError') {
               $('playstatus').textContent = 'Click anywhere on the page to enable sound, then replay.';
@@ -169,6 +182,9 @@
           });
         } catch (e) { console.warn('audio error:', e); }
       } else if (m.type === 'narration') {
+        // Corta la voz del paso anterior AQUÍ (llega antes que el audio del paso): así, si este
+        // paso no trae audio (síntesis fallida/vacía), la narración previa no se solapa con él.
+        stopVoice();
         const d = document.createElement('div');
         d.className = 'lstep pending'; d.id = 'lstep-' + m.i;
         d.innerHTML = '<span class="mark">…</span><span class="tag">' + (m.action || '') + '</span>' + (m.text || '');
@@ -191,7 +207,7 @@
 
   $('back').onclick = () => {
     if (playWs) { try { playWs.close(); } catch (e) {} }
-    if (currentAudio) { try { currentAudio.pause(); } catch (e) {} }
+    stopVoice();
     $('player').style.display = 'none';
     $('generate').style.display = 'flex';
   };

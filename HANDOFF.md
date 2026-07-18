@@ -1,4 +1,4 @@
-# demo-pilot — HANDOFF (2026-07-18)
+# demo-pilot — HANDOFF (2026-07-19)
 
 > Documento para retomar el proyecto en una sesión nueva sin perder contexto.
 > (La memoria automática de Claude ya carga `project_karumi_test.md`; esto es el detalle fino del estado actual.)
@@ -30,15 +30,27 @@ Engineer de Karumi** (contacto: Toni López <toni@karumi.ai>).
   scratchpad y ejecutarlo con `wsl.exe -d Ubuntu bash /mnt/c/.../script.sh`.
 
 ## Estado exacto de git
-- Base: **863229c** ("Expandables robustos + regla de cobertura + pasada de calidad"). Sobre ella se
-  commiteó **Voz Fase 1 (TTS por paso) + narración/UI en INGLÉS + voz natural de karumi**
-  (`voice/`, `web/app.py`, `web/static/index.html`, `engine/planner.py`, `engine/executor.py`,
-  `requirements-web.txt`). Voz probada OK por Alberto (3/4 bien).
-- **PENDIENTE INMEDIATO**: la voz **NO suena en los auriculares** de Alberto. El código queda
-  descartado (los fallos de `Audio.play()` ya se registran en consola; no hay `NotAllowedError`).
-  Apunta a ENRUTADO de audio de Windows/Chrome (Chrome saca el sonido por otro dispositivo).
-  A diagnosticar: mezclador de volumen de Windows y salida por pestaña en Chrome. Si al final
-  resultara ser autoplay, añadir un "desbloqueo" de audio dentro del gesto del botón Play.
+- Último commit pusheado: **69cab80** ("Voz Fase 1 (TTS por paso) + narración y UI en inglés"),
+  sobre 863229c. Incluye `voice/`, `web/app.py`, `web/static/index.html`, `engine/planner.py`,
+  `engine/executor.py`, `requirements-web.txt`. Voz probada OK por Alberto.
+- **Pasada de calidad (`fresh-eyes-review` + `python-clean-async`) COMITEADA** sobre 3 ficheros,
+  encima de 69cab80 (revisada en frío por subagente y aplicada tras criba; ruff+mypy limpios):
+  - `voice/tts.py`: `voice_id`/`model` con `or` (una var VACÍA en el `.env` ya no rompe la síntesis);
+    `voice_settings` de karumi + `voice_id` por defecto (Rachel `21m00Tcm4TlvDq8ikWAM`).
+  - `web/app.py`: `logging`; timeouts en TTS (`TTS_TIMEOUT=20s`) y en el envío al WS (`SEND_TIMEOUT=15s`
+    — un cliente medio-caído no congela la demo); pre-síntesis cancelable y ESPERADA en el `finally`
+    con `gather(return_exceptions=True)` (sin "Task was destroyed"); handlers de WS con `log.exception`.
+  - `web/static/index.html`: playback por **Blob URL** + `stopVoice()` que revoca el blob y que corta
+    la voz también al recibir `narration` (pasos sin audio ya no solapan la voz previa); `Audio.play()`
+    registra el fallo real e ignora `AbortError` (interrupción normal al saltar de paso).
+- **Bug "no suena en auriculares" → RESUELTO, y NO era del código.** Era de SISTEMA: el *Audio Service*
+  de Chrome se quedó cacheado en un endpoint Bluetooth del Jabra (Elite 3 Active) que no emitía
+  (los Jabra exponen varios endpoints: estéreo/A2DP y "Hands-Free"). Diagnóstico: Windows OK (test de
+  `mmsys.cpl` suena, Spotify y Edge suenan por los Jabra), Chrome mudo incluso en incógnito y tras
+  `chrome://restart`, command line limpia, sin flags de `chrome://flags`, versión al día. **Solución:
+  en Chrome `Shift+Esc` → finalizar "Servicio de utilidad: Audio Service"** (Chrome lo relanza y
+  re-enumera dispositivos, sin cerrar pestañas). No añadir "desbloqueos" de audio ni tocar el código
+  por esto; el playback por Blob URL ya es correcto.
 - Regla: **SIEMPRE pedir antes de `git commit` y `git push`.** Trailer de commit:
   `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`. Commits en español.
 
@@ -86,7 +98,10 @@ mientras carga la página; `emit` manda el audio del paso y ESPERA a que se habl
   + aprender EN VIVO (sin loading bars).
 
 ## Roadmap / pendientes
-1. **Arreglar el audio en los auriculares** (ver "Estado de git": apunta a enrutado Windows/Chrome, no al código).
+1. **Afinar la sincronía voz↔acción**: hoy el `emit` espera `estimate_seconds` (palabras/seg), que
+   rara vez coincide con la duración real del mp3 → la acción se adelanta o corta la cola de la voz.
+   Arreglo real: que el CLIENTE avise por el WS al terminar el audio (`ended`), o mandar la duración
+   real desde `synth` y dormir sobre ella. (Hallazgo de diseño diferido en la revisión en frío.)
 2. (según decida Alberto) **biblioteca de journeys editables** (planner devuelve N journeys por
    feature + UI de edición de pasos), O saltar directo a Fase 2.
 3. **Fase 2 pipecat live** + `browser-dom-extraction` para el **menú PLANO de SaaSApp**: los landmarks
