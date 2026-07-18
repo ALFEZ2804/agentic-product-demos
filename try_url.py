@@ -27,7 +27,7 @@ async def main():
     print(explored["pages"][0][:700])
     print("\nPidiendo el plan a Claude...\n")
 
-    plan = await plan_demo(explored["pages"])
+    plan = await plan_demo(explored["pages"], explored.get("shots"))
     print("app_name:   ", plan.get("app_name"))
     print("app_purpose:", plan.get("app_purpose"))
     print("\nSECCIONES:")
