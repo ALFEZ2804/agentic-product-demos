@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -52,17 +52,17 @@
   <div id="generate" class="screen">
     <div class="card">
       <h1>demo-pilot</h1>
-      <p class="sub">Pega la URL de una app web y genera una demo guiada automáticamente.</p>
+      <p class="sub">Paste the URL of a web app and generate a guided demo automatically.</p>
       <div class="row">
         <input id="url" placeholder="https://…" value="https://mautic-demo-cbdg.onrender.com">
-        <button id="gen">Generar demo</button>
+        <button id="gen">Generate demo</button>
       </div>
-      <div id="genstatus" class="status">Escribe una URL y pulsa “Generar demo”.</div>
+      <div id="genstatus" class="status">Enter a URL and click “Generate demo”.</div>
 
       <div id="journey" class="journey" style="display:none">
         <div class="jhead"><h2 id="appname"></h2><p id="apppurpose"></p></div>
         <ol id="steps" class="steps"></ol>
-        <button id="play">▶ Reproducir demo</button>
+        <button id="play">▶ Play demo</button>
       </div>
     </div>
   </div>
@@ -70,12 +70,12 @@
   <!-- Fase 2 -->
   <div id="player" class="screen">
     <header>
-      <button id="back">← Volver</button>
+      <button id="back">← Back</button>
       <h1 id="playtitle">demo</h1>
       <span id="playstatus" class="status"></span>
     </header>
     <main>
-      <div id="viewwrap"><img id="view" style="display:none"><div id="viewph" class="placeholder">Cargando…</div></div>
+      <div id="viewwrap"><img id="view" style="display:none"><div id="viewph" class="placeholder">Loading…</div></div>
       <div id="log"></div>
     </main>
   </div>
@@ -92,7 +92,7 @@
     $('gen').disabled = true;
     $('journey').style.display = 'none';
     $('steps').innerHTML = '';
-    $('genstatus').textContent = 'Conectando…';
+    $('genstatus').textContent = 'Connecting…';
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     genWs = new WebSocket(proto + '://' + location.host + '/ws/generate');
     genWs.onopen = () => genWs.send(JSON.stringify({ url }));
@@ -112,7 +112,7 @@
           li.innerHTML = '<span class="tag">' + (s.action_type || '') + '</span>' + (s.narration || '') + tgt;
           ol.appendChild(li);
         });
-        $('genstatus').textContent = 'Journey generado: ' + (m.steps || []).length + ' pasos. Revísalo y dale a Reproducir.';
+        $('genstatus').textContent = 'Journey generated: ' + (m.steps || []).length + ' steps. Review it and click Play.';
         $('journey').style.display = 'block';
         $('gen').disabled = false;
       } else if (m.type === 'error') {
@@ -120,13 +120,14 @@
         $('gen').disabled = false;
       }
     };
-    genWs.onerror = () => { $('genstatus').textContent = 'Error de conexión.'; $('gen').disabled = false; };
+    genWs.onerror = () => { $('genstatus').textContent = 'Connection error.'; $('gen').disabled = false; };
     genWs.onclose = () => { $('gen').disabled = false; };
   };
 
   // --- Fase 2: reproducir ---
   const view = $('view'), viewph = $('viewph'), log = $('log');
   let latestFrame = null, rafPending = false;
+  let currentAudio = null;  // audio de la narración en curso (para no solapar pasos)
   function paintFrame() {
     rafPending = false;
     if (latestFrame !== null) {
@@ -141,7 +142,7 @@
     $('generate').style.display = 'none';
     $('player').style.display = 'flex';
     $('playtitle').textContent = $('appname').textContent || 'demo';
-    $('playstatus').textContent = 'Conectando…';
+    $('playstatus').textContent = 'Connecting…';
     log.innerHTML = '';
     view.style.display = 'none'; viewph.style.display = 'block';
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -154,6 +155,19 @@
         if (!rafPending) { rafPending = true; requestAnimationFrame(paintFrame); }
       } else if (m.type === 'status') {
         $('playstatus').textContent = m.text;
+      } else if (m.type === 'audio') {
+        try {
+          if (currentAudio) currentAudio.pause();
+          currentAudio = new Audio('data:audio/mpeg;base64,' + m.data);
+          currentAudio.volume = 1.0;
+          currentAudio.play().catch((err) => {
+            // No lo silenciamos: así vemos la causa real si no suena la voz.
+            console.warn('audio play blocked:', err && err.name, err && err.message);
+            if (err && err.name === 'NotAllowedError') {
+              $('playstatus').textContent = 'Click anywhere on the page to enable sound, then replay.';
+            }
+          });
+        } catch (e) { console.warn('audio error:', e); }
       } else if (m.type === 'narration') {
         const d = document.createElement('div');
         d.className = 'lstep pending'; d.id = 'lstep-' + m.i;
@@ -169,14 +183,15 @@
       } else if (m.type === 'error') {
         $('playstatus').textContent = 'Error: ' + m.text;
       } else if (m.type === 'done') {
-        $('playstatus').textContent = 'Demo terminada.';
+        $('playstatus').textContent = 'Demo finished.';
       }
     };
-    playWs.onerror = () => { $('playstatus').textContent = 'Error de conexión.'; };
+    playWs.onerror = () => { $('playstatus').textContent = 'Connection error.'; };
   };
 
   $('back').onclick = () => {
     if (playWs) { try { playWs.close(); } catch (e) {} }
+    if (currentAudio) { try { currentAudio.pause(); } catch (e) {} }
     $('player').style.display = 'none';
     $('generate').style.display = 'flex';
   };

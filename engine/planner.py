@@ -69,6 +69,9 @@ SYSTEM = "\n".join([
     "1) Deducir qué es la app y su estructura.",
     "2) Proponer una demo guiada REPRESENTATIVA que un guía por voz pueda narrar y ejecutar.",
     "Reglas:",
+    "- IDIOMA DE SALIDA: escribe TODO el texto dirigido a la persona usuaria (narration,",
+    "  app_name, app_purpose y los name/what_you_can_do de sections) en INGLÉS, aunque estas",
+    "  instrucciones estén en español. La demo se narra en inglés.",
     "- Navegas HACIENDO CLIC en el menú. La app es una SPA: NO hay URLs de sección.",
     "- Tipos de acción:",
     "  navigate: target = el TEXTO EXACTO de un elemento de 'ELEMENTOS DE NAVEGACIÓN'. Nunca una ruta.",
@@ -85,7 +88,7 @@ SYSTEM = "\n".join([
     "  abajo). Empieza por las secciones de contenido/datos más relevantes (suelen ser las",
     "  primeras del menú) y NO te saltes una sección de primer nivel evidente para pasar a otra",
     "  posterior. Un buen tour toca VARIAS secciones clave (idealmente 5-8 si existen), no una o dos.",
-    "- La narración es lo que se diría en voz alta: breve y humana.",
+    "- La narración (en INGLÉS) es lo que se diría en voz alta: breve y humana.",
 ])
 
 

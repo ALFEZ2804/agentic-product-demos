@@ -6,6 +6,7 @@
 # El motor es GENÉRICO: funciona con la URL que se le dé.
 
 import asyncio
+import base64
 import contextlib
 import os
 import time
@@ -20,8 +21,9 @@ from engine.cursor import CURSOR_SCRIPT
 from engine.executor import _origin, execute_on_page
 from engine.explorer import explore_on_page
 from engine.planner import plan_demo
+from voice import tts
 
-load_dotenv()  # carga ANTHROPIC_API_KEY del .env; el planner crea el cliente de forma perezosa
+load_dotenv()  # carga ANTHROPIC/ELEVENLABS keys del .env; los clientes se crean de forma perezosa
 
 app = FastAPI()
 STATIC = Path(__file__).parent / "static"
@@ -49,7 +51,7 @@ async def ws_generate(ws: WebSocket):
         req = await ws.receive_json()
         url = _norm(req.get("url"))
         if not url:
-            await ws.send_json({"type": "error", "text": "Escribe una URL."})
+            await ws.send_json({"type": "error", "text": "Enter a URL."})
             return
         async with async_playwright() as p:
             browser = await p.chromium.launch(headless=True)
@@ -58,9 +60,9 @@ async def ws_generate(ws: WebSocket):
             )
             page = await ctx.new_page()
             try:
-                await ws.send_json({"type": "status", "text": "Abriendo y explorando la web…"})
+                await ws.send_json({"type": "status", "text": "Opening and exploring the site…"})
                 explored = await explore_on_page(page, url)
-                await ws.send_json({"type": "status", "text": "Generando el journey con la IA…"})
+                await ws.send_json({"type": "status", "text": "Generating the journey with AI…"})
                 plan = await plan_demo(explored["pages"], explored.get("shots"))
                 await ws.send_json({
                     "type": "journey",
@@ -88,7 +90,7 @@ async def ws_play(ws: WebSocket):
         url = _norm(req.get("url"))
         steps = req.get("steps") or []
         if not url or not steps:
-            await ws.send_json({"type": "error", "text": "Falta la URL o los pasos del journey."})
+            await ws.send_json({"type": "error", "text": "Missing the URL or the journey steps."})
             return
         await run_play(url, steps, ws)
     except WebSocketDisconnect:
@@ -135,16 +137,48 @@ async def run_play(url, steps, ws):
 
         cdp.on("Page.screencastFrame", lambda params: _spawn_frame(params))
 
+        audios: dict[int, str] = {}  # {paso: mp3 base64}; se rellena antes de ejecutar
+
+        # Pre-sintetiza en PARALELO el audio de cada narración (mientras la página carga), con
+        # concurrencia acotada para no chocar con el límite del free tier de ElevenLabs.
+        async def _pre_synth():
+            sem = asyncio.Semaphore(3)
+
+            async def one(i, step):
+                text = step.get("narration") or ""
+                if not text:
+                    return i, None
+                async with sem:
+                    with contextlib.suppress(Exception):
+                        return i, base64.b64encode(await tts.synth(text)).decode()
+                return i, None
+
+            return dict(await asyncio.gather(*(one(i, s) for i, s in enumerate(steps))))
+
+        # emit: reenvía el mensaje del executor y, si es una narración, manda su audio y ESPERA
+        # a que se hable antes de que se ejecute la acción (voz -> acción, sincronizado).
+        async def emit(msg):
+            await send(msg)
+            if msg.get("type") == "narration":
+                data = audios.get(msg.get("i"))
+                if data:
+                    await send({"type": "audio", "i": msg.get("i"), "data": data})
+                await asyncio.sleep(tts.estimate_seconds(msg.get("text") or ""))
+
         try:
             await cdp.send("Page.startScreencast", {
                 "format": "jpeg", "quality": 50, "maxWidth": 960, "maxHeight": 600,
                 "everyNthFrame": 1,
             })
-            await send({"type": "status", "text": "Reproduciendo la demo…"})
+            await send({"type": "status", "text": "Preparing the voice and the demo…"})
+            synth_task = asyncio.create_task(_pre_synth())  # TTS en paralelo con la carga
             await page.goto(url, wait_until="domcontentloaded", timeout=60000)
             await page.wait_for_timeout(1000)
-            await execute_on_page(page, {"demo_script": steps}, _origin(url), emit=send)
-            await send({"type": "status", "text": "Demo terminada."})
+            with contextlib.suppress(Exception):
+                audios.update(await synth_task)  # si el TTS falla, la demo sigue sin voz
+            await send({"type": "status", "text": "Playing the demo…"})
+            await execute_on_page(page, {"demo_script": steps}, _origin(url), emit=emit)
+            await send({"type": "status", "text": "Demo finished."})
             await send({"type": "done"})
         except Exception as e:  # noqa: BLE001
             await send({"type": "error", "text": str(e)})

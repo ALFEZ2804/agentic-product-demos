@@ -39,7 +39,7 @@ async def _apply_action(page, step, origin, state):
             await page.wait_for_timeout(800)
             await place_cursor(page, state)
         else:
-            raise ValueError(f"no encontré el elemento de menú {target!r}")
+            raise ValueError(f"couldn't find the menu item {target!r}")
         return
 
     if not target:
@@ -48,9 +48,9 @@ async def _apply_action(page, step, origin, state):
     if action_type == "type":
         field = page.locator(f'[name="{target}"]').first
         if not await field.count():
-            raise ValueError(f"no encontré el campo {target!r}")
+            raise ValueError(f"couldn't find the field {target!r}")
         if not await field.is_visible():
-            raise ValueError(f"el campo {target!r} no está visible")
+            raise ValueError(f"the field {target!r} is not visible")
         await glide_to(page, field, state)
         await field.click(timeout=4000)
         await field.fill("")
@@ -58,7 +58,7 @@ async def _apply_action(page, step, origin, state):
     elif action_type == "select":
         field = page.locator(f'[name="{target}"]').first
         if not await field.count():
-            raise ValueError(f"no encontré el campo {target!r}")
+            raise ValueError(f"couldn't find the field {target!r}")
         try:
             await field.select_option(value=str(value))
         except Exception:
@@ -66,7 +66,7 @@ async def _apply_action(page, step, origin, state):
     elif action_type == "click":
         loc = await resolve_or_reveal(page, target, state)
         if not loc:
-            raise ValueError(f"no encontré el botón {target!r}")
+            raise ValueError(f"couldn't find the button {target!r}")
         await human_click(page, loc, state)
 
 
