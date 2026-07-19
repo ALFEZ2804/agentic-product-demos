@@ -20,6 +20,40 @@ def _origin(url):
     return f"{p.scheme}://{p.netloc}"
 
 
+# Acciones que REVELAN una vista/efecto: se ejecutan ANTES de narrar, para que la vista ya
+# esté en pantalla mientras se habla (más natural). Las demás (type/select) se anuncian antes.
+_ACT_FIRST = {"navigate", "click"}
+
+
+# Resuelve un campo (input/textarea/select) por VARIAS vías, no solo por `name`: las SPA de
+# React a menudo no ponen `name` y el campo se identifica por placeholder, aria-label o su
+# <label> asociado. Reintenta un par de veces por si la vista aún se está pintando. Devuelve
+# un Locator visible o None.
+async def _resolve_field(page, target):
+    def _strategies():
+        return [
+            page.locator(f'[name="{target}"]'),
+            page.get_by_placeholder(target, exact=False),
+            page.get_by_label(target, exact=False),
+            page.get_by_role("textbox", name=target),
+            page.get_by_role("searchbox", name=target),
+            page.get_by_role("combobox", name=target),
+            page.get_by_role("spinbutton", name=target),
+            page.locator(f'[aria-label*="{target}" i]'),
+            page.locator(f'[placeholder*="{target}" i]'),
+        ]
+
+    for attempt in range(3):
+        for loc in _strategies():
+            with contextlib.suppress(Exception):
+                first = loc.first
+                if await first.count() and await first.is_visible():
+                    return first
+        if attempt < 2:
+            await page.wait_for_timeout(500)  # margen para renders tardíos de la SPA
+    return None
+
+
 # Traduce UNA acción del guion a Playwright. Si no encuentra su objetivo, LANZA un error
 # claro (para que el paso salga ✗ con el motivo, en vez de tragárselo en silencio).
 async def _apply_action(page, step, origin, state):
@@ -46,18 +80,16 @@ async def _apply_action(page, step, origin, state):
         return
 
     if action_type == "type":
-        field = page.locator(f'[name="{target}"]').first
-        if not await field.count():
+        field = await _resolve_field(page, target)
+        if field is None:
             raise ValueError(f"couldn't find the field {target!r}")
-        if not await field.is_visible():
-            raise ValueError(f"the field {target!r} is not visible")
         await glide_to(page, field, state)
         await field.click(timeout=4000)
         await field.fill("")
         await field.press_sequentially(str(value), delay=45)  # teclea visible
     elif action_type == "select":
-        field = page.locator(f'[name="{target}"]').first
-        if not await field.count():
+        field = await _resolve_field(page, target)
+        if field is None:
             raise ValueError(f"couldn't find the field {target!r}")
         try:
             await field.select_option(value=str(value))
@@ -77,25 +109,37 @@ async def execute_on_page(page, plan, origin, emit=None, state=None):
         state = {"x": None, "y": None}
     results = []
     for i, step in enumerate(plan.get("demo_script", [])):
-        if emit:
-            await emit({
-                "type": "narration",
-                "i": i,
-                "action": step.get("action_type"),
-                "target": step.get("target"),
-                "text": step.get("narration", ""),
-            })
-            await asyncio.sleep(0.6)  # deja leer lo que va a hacer antes de hacerlo
+        action_type = step.get("action_type")
+        act_first = action_type in _ACT_FIRST
+        narration_msg = {
+            "type": "narration",
+            "i": i,
+            "action": action_type,
+            "target": step.get("target"),
+            "text": step.get("narration", ""),
+        }
+
+        # Anuncio (type/select): se dice la intención ANTES de tocar el dato.
+        if emit and not act_first:
+            await emit(narration_msg)
+            await asyncio.sleep(0.4)
+
         ok, error = True, None
         try:
             await _apply_action(page, step, origin, state)
         except Exception as e:  # noqa: BLE001
             ok = False
             error = str(e).split("\n")[0]
+
+        # Revelado (navigate/click): la vista YA está en pantalla; se narra encima de ella.
+        if emit and act_first:
+            await page.wait_for_timeout(250)  # deja asentar el render antes de hablar
+            await emit(narration_msg)
+
         if emit:
             await emit({"type": "step_result", "i": i, "ok": ok, "error": error})
         results.append({"i": i, "step": step, "ok": ok, "error": error})
-        await page.wait_for_timeout(600)
+        await page.wait_for_timeout(400)
     return results
 
 
