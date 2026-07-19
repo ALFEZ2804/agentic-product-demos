@@ -3,7 +3,8 @@
 # consumirá el agente de voz (pipecat) como "cerebro" de la demo.
 
 from .executor import run_demo
-from .explorer import explore_app, render_html, serialize
+from .explorer import explore_app, render_html
+from .perception import ViewKnowledge, read_view
 from .planner import plan_demo
 
-__all__ = ["explore_app", "serialize", "render_html", "plan_demo", "run_demo"]
+__all__ = ["explore_app", "read_view", "render_html", "plan_demo", "run_demo", "ViewKnowledge"]

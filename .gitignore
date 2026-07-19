@@ -11,6 +11,7 @@ __pycache__/
 
 # Sesión de login capturada y capturas de la demo — NO subir
 auth_state.json
+.auth_profile/
 shots/
 
 # Documento de handoff personal (notas de trabajo, no forma parte del repo)

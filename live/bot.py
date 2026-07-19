@@ -1,0 +1,194 @@
+# Agente Karumi EN VIVO: se une a una llamada (SmallWebRTC, embebido en el navegador) y demuestra
+# un producto que DESCUBRE en directo a partir de una URL, sin barras de carga previas. Pipeline
+# pipecat con barge-in (Silero VAD) y HERRAMIENTAS que conducen un navegador real (open_url /
+# navigate / click / type / read_current_view / whats_learned): el contexto del LLM crece con lo
+# que el agente REALMENTE ve.
+#
+# Ejecutar en local:
+#   cd ~/demo-pilot && .venv/bin/python -m live.bot --port 3000     -> abre http://localhost:3000
+# La web (live/frontend.py, servida en /) crea una sala Daily al pulsar "Iniciar demo" y embebe
+# la videollamada; el agente entra en la sala y muestra la web como su cámara.
+# URL a demostrar: se configura por env LIVE_TARGET_URL (si no, el agente la pide por voz).
+# Si existe auth_state.json, el navegador arranca logueado (target con login).
+#
+# El patrón (PipelineWorker/WorkerRunner, VAD en LLMUserAggregatorParams, Settings de cada
+# servicio) está tomado del scaffold oficial de `pipecat init` para 1.5 — verificado, no del
+# ejemplo pre-1.0 que circula por la web.
+
+import asyncio
+import os
+
+from dotenv import load_dotenv
+from loguru import logger
+from pipecat.adapters.schemas.tools_schema import ToolsSchema
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.frames.frames import LLMRunFrame
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.runner.types import RunnerArguments
+from pipecat.runner.utils import create_transport
+from pipecat.services.anthropic.llm import AnthropicLLMService
+from pipecat.services.deepgram.stt import DeepgramSTTService
+from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
+from pipecat.transports.base_transport import BaseTransport, TransportParams
+from pipecat.transports.daily.transport import DailyParams, DailyTransport
+from pipecat.workers.runner import WorkerRunner
+
+from live.browser import LiveBrowser
+from live.knowledge import KnowledgeState
+from live.tools import build_tools
+from live.video import BrowserVideoTrack
+
+load_dotenv()  # ANTHROPIC / ELEVENLABS / DEEPGRAM del .env del repo (no pisa env reales del deploy)
+
+
+def _deepgram_key() -> str:
+    # El .env de Alberto usa DEEPGRAM_KEY (no DEEPGRAM_API_KEY); aceptamos ambos.
+    return os.environ.get("DEEPGRAM_API_KEY") or os.environ.get("DEEPGRAM_KEY") or ""
+
+
+def _auth_state() -> str | None:
+    # Sesión del navegador para el target con login (lo crea Alberto; ver HANDOFF).
+    return "auth_state.json" if os.path.exists("auth_state.json") else None
+
+
+SYSTEM_PROMPT = (
+    "You are a friendly, sharp voice agent that gives LIVE product demos on a call, in the style"
+    " of Karumi. You have just joined the call and you know NOTHING about the product yet — you"
+    " will discover it live, out loud, using your tools.\n"
+    "\nYour tools drive a REAL browser: open_url (open the product), navigate (click a menu"
+    " section), click (a button/tab), type_text (into a search box), read_current_view (re-read"
+    " what's on screen), whats_learned (your coverage so far). Each returns what is ACTUALLY on"
+    " screen.\n"
+    "\nHow to behave:\n"
+    "- Speak like a person on a call: ONE or TWO short sentences per turn, no lists, no markdown.\n"
+    "- Greet in one sentence when the call starts, then open the product and start showing it,"
+    " narrating what you discover as it loads ('let me pull this up… ok, I can see…').\n"
+    "- Only describe what you actually see in tool results. NEVER invent features or numbers.\n"
+    "- The product may contain PLACEHOLDERS (e.g. a chart that says 'Chart visualization would go"
+    " here') or obviously BROKEN mock data (e.g. '0.845', '96.168%'). Be honest: say 'this looks"
+    " like placeholder/sample data' instead of presenting it as real.\n"
+    "- Be steerable: if the user asks to see a section, navigate there and narrate what appears.\n"
+    "- Let the user interrupt at any time; answer their question, then continue.\n"
+    "- Mirror the user's language (English or Spanish).\n"
+    "- Keep all actions SAFE: never submit forms, delete data or send anything."
+)
+
+
+def _target_url(runner_args: RunnerArguments) -> str:
+    # URL a demostrar: la que el usuario escribe en la web (body.targetUrl de /start) tiene
+    # prioridad; si no, la de LIVE_TARGET_URL; si no, el agente la pide por voz.
+    body = getattr(runner_args, "body", None)
+    if isinstance(body, dict) and body.get("targetUrl"):
+        return str(body["targetUrl"]).strip()
+    return (os.environ.get("LIVE_TARGET_URL") or "").strip()
+
+
+def _system_instruction(target: str) -> str:
+    if target:
+        return SYSTEM_PROMPT + (
+            f"\n\nThe product to demo is at: {target}. As soon as you've greeted the person,"
+            " call open_url with it and begin the live walkthrough."
+        )
+    return SYSTEM_PROMPT
+
+
+async def run_bot(
+    transport: BaseTransport, runner_args: RunnerArguments, *, send_video: bool = False
+) -> None:
+    browser = LiveBrowser(storage_state=_auth_state())
+    state = KnowledgeState()
+
+    stt = DeepgramSTTService(api_key=_deepgram_key())
+    tts = ElevenLabsTTSService(
+        api_key=os.environ["ELEVENLABS_API_KEY"],
+        settings=ElevenLabsTTSService.Settings(voice=os.environ.get("ELEVENLABS_VOICE_ID")),
+    )
+    llm = AnthropicLLMService(
+        api_key=os.environ["ANTHROPIC_API_KEY"],
+        settings=AnthropicLLMService.Settings(
+            model=os.environ.get("CLAUDE_MODEL", "claude-opus-4-8"),
+            system_instruction=_system_instruction(_target_url(runner_args)),
+        ),
+    )
+
+    # Las herramientas se anuncian en el contexto; sus handlers se auto-registran en el LLM.
+    context = LLMContext(tools=ToolsSchema(build_tools(browser, state)))
+    user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
+        context,
+        user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),  # barge-in
+    )
+
+    # En Daily publicamos la pantalla del navegador como CÁMARA del bot (BrowserVideoTrack justo
+    # antes de la salida de vídeo). En SmallWebRTC no hay vídeo (send_video=False).
+    processors = [transport.input(), stt, user_aggregator, llm, tts]
+    if send_video:
+        processors.append(BrowserVideoTrack(browser))
+    processors += [transport.output(), assistant_aggregator]
+    pipeline = Pipeline(processors)
+
+    worker = PipelineWorker(
+        pipeline,
+        params=PipelineParams(enable_metrics=True, enable_usage_metrics=True),
+        observers=[],
+    )
+
+    @transport.event_handler("on_client_connected")
+    async def _on_client_connected(_transport, _client):
+        # time-to-first-word: en cuanto el cliente conecta, arranca la conversación (saludo +,
+        # si hay URL configurada, abrir el producto). Usamos on_client_connected (nivel transporte)
+        # para no depender del handshake RTVI, así funciona con nuestra página propia (/live) y
+        # también con el cliente prebuilt. El navegador se pre-calienta en paralelo.
+        logger.info("cliente conectado -> saludo inicial")
+        asyncio.create_task(browser.ensure_started())
+        await asyncio.sleep(0.4)  # deja asentar el audio del cliente antes de hablar
+        context.add_message({
+            "role": "developer",
+            "content": "The call just started. Greet the person in one sentence and begin.",
+        })
+        await worker.queue_frames([LLMRunFrame()])
+
+    @transport.event_handler("on_client_disconnected")
+    async def _on_client_disconnected(_transport, _client):
+        # Cancela el worker (para el pipeline y el bucle de vídeo) ANTES de cerrar el navegador,
+        # que se cierra una sola vez en el finally de run_bot. close() es idempotente igualmente.
+        logger.info("cliente desconectado -> parando")
+        await worker.cancel()
+
+    runner = WorkerRunner(handle_sigint=False)
+    try:
+        await runner.add_workers(worker)
+        await runner.run()
+    finally:
+        await browser.close()
+
+
+async def bot(runner_args: RunnerArguments):
+    transport = await create_transport(runner_args, {
+        # SmallWebRTC embebido (alternativa sin cuenta externa; sin vídeo).
+        "webrtc": lambda: TransportParams(audio_in_enabled=True, audio_out_enabled=True),
+        # Daily: sala real por enlace (tipo Meet). Publicamos la web como CÁMARA del bot.
+        "daily": lambda: DailyParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            video_out_enabled=True,
+            video_out_is_live=True,
+            video_out_width=1280,
+            video_out_height=720,
+        ),
+    })
+    # En Daily enviamos vídeo (la pantalla del agente); en SmallWebRTC no.
+    await run_bot(transport, runner_args, send_video=isinstance(transport, DailyTransport))
+
+
+if __name__ == "__main__":
+    from pipecat.runner.run import main
+
+    import live.frontend  # noqa: F401  registra la página (/ y /live) en el app del runner
+
+    main()

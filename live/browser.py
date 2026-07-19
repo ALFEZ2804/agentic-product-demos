@@ -1,0 +1,156 @@
+# Navegador VIVO del agente: posee una página Playwright y ofrece las acciones que el LLM usa
+# como herramientas (abrir URL con auto-login si hace falta, leer la vista, navegar, clicar,
+# teclear). Reutiliza la percepción (`read_view`) y la actuación (`_apply_action`) del motor.
+#
+# Una sola página por sesión: `_lock` serializa las acciones para que dos tools no cancelables
+# (p. ej. un open_url largo con login y un navigate) no se pisen sobre la misma página.
+# `_start_lock` hace idempotente el arranque (evita lanzar dos Chromium en la carrera entre el
+# pre-calentado al conectar y la primera tool).
+
+import asyncio
+import contextlib
+import logging
+import os
+
+from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
+
+from engine.executor import _apply_action, _origin, _resolve_field
+from engine.explorer import render_html
+from engine.perception import ViewKnowledge, read_view
+
+log = logging.getLogger(__name__)
+
+
+class LiveBrowser:
+    def __init__(self, storage_state: str | None = None, headless: bool = True):
+        self.storage_state = storage_state
+        self.headless = headless
+        # Se rellenan en start(); tipados como concretos para no comprobar None en cada método
+        # (ensure_started garantiza que existen antes de usarse; close() los vuelve a None).
+        self._pw: Playwright = None  # type: ignore[assignment]
+        self.browser: Browser = None  # type: ignore[assignment]
+        self.ctx: BrowserContext = None  # type: ignore[assignment]
+        self.page: Page = None  # type: ignore[assignment]
+        self.origin: str | None = None
+        self._cursor = {"x": None, "y": None}  # estado que espera _apply_action (inerte sin cursor)
+        self._started = False
+        self._start_lock = asyncio.Lock()  # arranque idempotente (una sola instancia de Chromium)
+        self._lock = asyncio.Lock()        # serializa las acciones sobre la única página
+        self.login_ok: bool | None = None  # None=sin muro; True/False=resultado del auto-login
+
+    async def start(self) -> None:
+        self._pw = await async_playwright().start()
+        self.browser = await self._pw.chromium.launch(headless=self.headless)
+        self.ctx = await self.browser.new_context(
+            viewport={"width": 1280, "height": 800}, storage_state=self.storage_state
+        )
+        self.page = await self.ctx.new_page()
+        self._started = True
+
+    # Arranca el navegador si aún no lo está. El lock evita que dos llamadas concurrentes
+    # (pre-calentado al conectar + primera tool) lancen dos Chromium.
+    async def ensure_started(self) -> None:
+        async with self._start_lock:
+            if not self._started:
+                await self.start()
+
+    # Abre la URL, entra si hay muro de login, y percibe la primera vista (con su menú).
+    async def open(self, url: str) -> ViewKnowledge:
+        async with self._lock:
+            await self.ensure_started()
+            self.origin = _origin(url)
+            await render_html(self.page, url)
+            self.login_ok = await self._maybe_login()  # None=sin muro; False=no se pudo entrar
+            return await read_view(self.page, label="(inicio)", want_nav=True, want_shot=False)
+
+    # Si la vista es un muro de login y hay credenciales en el entorno (TARGET_EMAIL/PASSWORD),
+    # entra ANTES de que el agente perciba nada: el login lo hace la fontanería, no el LLM, así
+    # que las credenciales NUNCA llegan al contexto ni a la voz. Devuelve None si no hay muro,
+    # True si entró, False si hay muro pero no se pudo pasar (sin credenciales o login fallido).
+    async def _maybe_login(self) -> bool | None:
+        pw = self.page.locator('input[type="password"]').first
+        has_pw = False
+        with contextlib.suppress(Exception):
+            has_pw = await pw.count() > 0 and await pw.is_visible()
+        if not has_pw:
+            return None  # no hay muro de login
+
+        email = os.environ.get("TARGET_EMAIL")
+        password = os.environ.get("TARGET_PASSWORD")
+        if not (email and password):
+            log.info("hay un login pero faltan TARGET_EMAIL/TARGET_PASSWORD; se deja al agente")
+            return False
+
+        # Campo email: por placeholder/label (reutiliza la resolución del motor) o por tipo.
+        em = await _resolve_field(self.page, "Email")
+        if em is None:
+            em = self.page.locator('input[type="email"], input[name="email"]').first
+        with contextlib.suppress(Exception):
+            await em.fill(email)
+        await pw.fill(password)  # fill() emite eventos input -> React habilita el botón Sign In
+        await self.page.wait_for_timeout(300)  # deja que React habilite el botón
+
+        btn = self.page.get_by_role("button", name="Sign In")
+        try:
+            if await btn.count() and await btn.first.is_enabled():
+                await btn.first.click()
+            else:
+                await pw.press("Enter")  # fallback si el botón sigue deshabilitado o no existe
+        except Exception:  # noqa: BLE001
+            with contextlib.suppress(Exception):
+                await pw.press("Enter")
+
+        # Espera a que el login se procese (desaparece el campo password) y la SPA pinte la app.
+        with contextlib.suppress(Exception):
+            await self.page.wait_for_selector(
+                'input[type="password"]', state="detached", timeout=12000
+            )
+        with contextlib.suppress(Exception):
+            await self.page.wait_for_load_state("networkidle", timeout=8000)
+        await self.page.wait_for_timeout(1500)
+
+        # ¿Sigue el campo de contraseña? -> el login no cuajó (credenciales malas o timing).
+        still = self.page.locator('input[type="password"]').first
+        ok = True
+        with contextlib.suppress(Exception):
+            ok = not (await still.count() > 0 and await still.is_visible())
+        log.info("login: %s", "OK" if ok else "no cuajó (¿credenciales?)")
+        return ok
+
+    async def read_current(self) -> ViewKnowledge:
+        async with self._lock:
+            await self.ensure_started()
+            return await read_view(self.page, label=self.page.url, want_shot=False)
+
+    # Ejecuta una acción (navigate/click/type/select) reutilizando el ejecutor del motor y
+    # devuelve la percepción de la vista resultante.
+    async def act(self, action_type: str, target: str, value: str = "") -> ViewKnowledge:
+        async with self._lock:
+            await self.ensure_started()
+            step = {"action_type": action_type, "target": target, "value": value}
+            origin = self.origin or _origin(self.page.url)
+            await _apply_action(self.page, step, origin, self._cursor)
+            await self.page.wait_for_timeout(300)
+            return await read_view(self.page, label=target or self.page.url, want_shot=False)
+
+    # Captura la pantalla actual (para el vídeo del agente). Best-effort y SIN lock: a ~4 fps no
+    # debe competir con las acciones; si la página está navegando o ya cerrada, devuelve None.
+    async def screenshot_jpeg(self) -> bytes | None:
+        try:
+            return await self.page.screenshot(type="jpeg", quality=55)
+        except Exception:
+            return None
+
+    # Idempotente: seguro llamarlo más de una vez (p. ej. on_client_disconnected + un finally).
+    async def close(self) -> None:
+        browser, pw = self.browser, self._pw
+        self.browser = None  # type: ignore[assignment]
+        self._pw = None  # type: ignore[assignment]
+        self.page = None  # type: ignore[assignment]
+        self._started = False
+        if browser is not None:
+            with contextlib.suppress(Exception):
+                await browser.close()
+        if pw is not None:
+            with contextlib.suppress(Exception):
+                await pw.stop()

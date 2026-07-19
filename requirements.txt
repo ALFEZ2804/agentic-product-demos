@@ -1,17 +1,20 @@
-# ── Voz en tiempo real (pipecat) + proveedores ──
-# Stack validado con la oferta de Karumi: STT Deepgram, TTS ElevenLabs,
-# LLM Anthropic, transporte Daily, VAD Silero (para el barge-in).
-pipecat-ai[daily,deepgram,anthropic,elevenlabs,silero]
+# ── Agente de voz EN VIVO (pipecat 1.5) ──
+# Stack de la prueba de Karumi: STT Deepgram, LLM Anthropic, TTS ElevenLabs, VAD Silero
+# (barge-in) y transporte SmallWebRTC (embebido en el navegador, sin cuenta externa).
+# Pinneado: la API de pipecat se mueve entre versiones.
+pipecat-ai[webrtc,daily,deepgram,anthropic,elevenlabs,silero]==1.5.0
+pipecat-ai-prebuilt         # UI cliente de voz que sirve el runner en /client
+# Opcional (solo para `pipecat init`/scaffolding): pip install "pipecat-ai[cli]"
 
-# ── Motor (portado de Node → Python) ──
-playwright              # automatizar el navegador (equivalente a lo que ya tenías)
-beautifulsoup4          # serializar/limpiar el DOM (equivalente a cheerio)
-httpx                   # utilidades HTTP
-anthropic               # SDK de Claude (planner: structured outputs + adaptive thinking)
+# ── Motor de percepción / conducción del navegador ──
+playwright              # navegador (accesibilidad + acciones). Tras instalar: python -m playwright install chromium
+beautifulsoup4          # (batch) limpieza de DOM
+anthropic               # SDK de Claude (planner del batch: structured outputs)
+httpx
 
-# ── Interfaz web (pega URL → míralo) ──
+# ── Interfaz web batch ──
 fastapi                 # servidor + WebSocket
-uvicorn[standard]       # servidor ASGI (incluye websockets)
+uvicorn[standard]       # ASGI (incluye websockets)
 
 # ── Utilidades ──
-python-dotenv           # cargar el .env
+python-dotenv

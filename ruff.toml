@@ -6,6 +6,9 @@ target-version = "py312"
 select = ["E", "F", "I", "UP", "B", "ASYNC", "SIM"]
 
 [lint.per-file-ignores]
-# Ficheros con JS embebido (_NAV_JS) y/o el prompt SYSTEM largo en español: E501 no aporta ahí.
+# Ficheros con JS embebido (_FIELDS_JS, wait_for_content_change), el prompt SYSTEM largo o las
+# descripciones largas de herramientas del LLM: E501 no aporta ahí.
+"engine/perception.py" = ["E501"]
 "engine/explorer.py" = ["E501"]
 "engine/planner.py" = ["E501"]
+"live/tools.py" = ["E501"]
