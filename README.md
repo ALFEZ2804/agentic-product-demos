@@ -61,6 +61,22 @@ transporte SmallWebRTC sigue disponible como alternativa sin cuenta (misma lógi
 # abre http://localhost:8000  → pega una URL → Generar journey → Reproducir
 ```
 
+## Deploy (Railway)
+
+Desplegado en https://demo-pilot-production.up.railway.app — proyecto `product-demo-agent`,
+servicio `demo-pilot`. **Cada push a `main` despliega solo**; no hace falta la CLI.
+
+El `Dockerfile` parte de `mcr.microsoft.com/playwright/python`, que ya trae Chromium y sus
+librerías de sistema: sin eso el build pasa pero el navegador revienta en runtime. El tag de la
+imagen tiene que ir en paralelo con la versión de `playwright` de `requirements.txt`.
+
+Las claves van como variables de entorno del servicio (las de `.env.example`), **nunca en la
+imagen** — `.dockerignore` excluye `.env` y `auth_state.json`. Dos avisos:
+
+- **No definas `PORT`** en Railway: lo inyecta la plataforma y el `CMD` lo lee de ahí.
+- La sesión del target va en `AUTH_STATE_B64` (el `auth_state.json` en base64) si el login no es
+  email+password. Con `TARGET_EMAIL`/`TARGET_PASSWORD` no hace falta.
+
 ## Arquitectura (una línea por pieza)
 
 - **`live/bot.py`** — pipeline pipecat (STT→LLM→TTS) sobre Daily/SmallWebRTC, con barge-in (Silero VAD)

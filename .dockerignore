@@ -4,6 +4,15 @@ __pycache__/
 *.pyc
 node_modules/
 shots/
-auth_state.json
-.env
 *.docx
+
+# Caches de herramientas: solo engordan el contexto de build.
+.mypy_cache/
+.ruff_cache/
+
+# Secretos: NUNCA en la imagen. En el deploy van por variables de entorno
+# (auth_state.json -> AUTH_STATE_B64, ver `_auth_state` en live/bot.py).
+.env
+auth_state.json
+auth_state.json:Zone.Identifier
+save_auth.py

@@ -16,6 +16,8 @@
 # ejemplo pre-1.0 que circula por la web.
 
 import asyncio
+import base64
+import json
 import os
 
 from dotenv import load_dotenv
@@ -38,6 +40,7 @@ from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
 from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.daily.transport import DailyParams, DailyTransport
 from pipecat.workers.runner import WorkerRunner
+from playwright.async_api import StorageState
 
 from live.browser import LiveBrowser
 from live.knowledge import KnowledgeState
@@ -52,8 +55,18 @@ def _deepgram_key() -> str:
     return os.environ.get("DEEPGRAM_API_KEY") or os.environ.get("DEEPGRAM_KEY") or ""
 
 
-def _auth_state() -> str | None:
+def _auth_state() -> str | StorageState | None:
     # Sesión del navegador para el target con login (lo crea Alberto; ver HANDOFF).
+    # En local es un fichero; en el deploy no lo hay (está en .gitignore y .dockerignore), así
+    # que se inyecta el MISMO JSON en AUTH_STATE_B64. Playwright acepta el dict tal cual, así
+    # que las credenciales no llegan a tocar el disco del contenedor.
+    raw = os.environ.get("AUTH_STATE_B64")
+    if raw:
+        try:
+            return json.loads(base64.b64decode(raw))
+        except ValueError:  # binascii.Error y JSONDecodeError heredan de ValueError
+            # Sin sesión el agente se planta en el login: hay que verlo en los logs, no callarlo.
+            logger.error("AUTH_STATE_B64 no es base64 de un JSON válido; se ignora")
     return "auth_state.json" if os.path.exists("auth_state.json") else None
 
 
@@ -147,10 +160,12 @@ async def run_bot(
         logger.info("cliente conectado -> saludo inicial")
         asyncio.create_task(browser.ensure_started())
         await asyncio.sleep(0.4)  # deja asentar el audio del cliente antes de hablar
-        context.add_message({
-            "role": "developer",
-            "content": "The call just started. Greet the person in one sentence and begin.",
-        })
+        context.add_message(
+            {
+                "role": "developer",
+                "content": "The call just started. Greet the person in one sentence and begin.",
+            }
+        )
         await worker.queue_frames([LLMRunFrame()])
 
     @transport.event_handler("on_client_disconnected")
@@ -169,19 +184,22 @@ async def run_bot(
 
 
 async def bot(runner_args: RunnerArguments):
-    transport = await create_transport(runner_args, {
-        # SmallWebRTC embebido (alternativa sin cuenta externa; sin vídeo).
-        "webrtc": lambda: TransportParams(audio_in_enabled=True, audio_out_enabled=True),
-        # Daily: sala real por enlace (tipo Meet). Publicamos la web como CÁMARA del bot.
-        "daily": lambda: DailyParams(
-            audio_in_enabled=True,
-            audio_out_enabled=True,
-            video_out_enabled=True,
-            video_out_is_live=True,
-            video_out_width=1280,
-            video_out_height=720,
-        ),
-    })
+    transport = await create_transport(
+        runner_args,
+        {
+            # SmallWebRTC embebido (alternativa sin cuenta externa; sin vídeo).
+            "webrtc": lambda: TransportParams(audio_in_enabled=True, audio_out_enabled=True),
+            # Daily: sala real por enlace (tipo Meet). Publicamos la web como CÁMARA del bot.
+            "daily": lambda: DailyParams(
+                audio_in_enabled=True,
+                audio_out_enabled=True,
+                video_out_enabled=True,
+                video_out_is_live=True,
+                video_out_width=1280,
+                video_out_height=720,
+            ),
+        },
+    )
     # En Daily enviamos vídeo (la pantalla del agente); en SmallWebRTC no.
     await run_bot(transport, runner_args, send_video=isinstance(transport, DailyTransport))
 

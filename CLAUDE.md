@@ -28,9 +28,16 @@ para alinear con lo que la oferta nombra explícitamente.
 - **Navegador:** Playwright self-hosted (Chromium). Decisión frente a Browserbase:
   control total y sin coste por uso; el precio es montar nosotros streaming y concurrencia.
 - **Web batch:** FastAPI + uvicorn.
-- **Deploy:** proceso con estado (mantiene navegadores vivos) → Railway o VPS con Docker,
-  sobre la imagen oficial `mcr.microsoft.com/playwright` (trae Chromium + libs).
+- **Deploy:** proceso con estado (mantiene navegadores vivos) → **Railway**, con Docker sobre
+  la imagen oficial `mcr.microsoft.com/playwright/python` (trae Chromium + libs).
   **No Vercel**, no serverless.
+  - Proyecto `product-demo-agent`, servicio `demo-pilot` → https://demo-pilot-production.up.railway.app
+  - **Auto-deploy activo**: cada push a `main` construye y despliega. No hace falta la CLI.
+  - El tag de la imagen base debe seguir a la versión de `playwright` en `requirements.txt`.
+  - `--host 0.0.0.0` es obligatorio en el `CMD`: el runner de pipecat escucha en localhost por
+    defecto y el contenedor daría 502 con el build en verde.
+  - Secretos por variables de entorno en Railway (nunca en la imagen): las de `.env.example`
+    menos `PORT`, que lo inyecta la plataforma. `auth_state.json` viaja como `AUTH_STATE_B64`.
 
 Pendiente de implementar:
 - **Concurrencia/multiusuario:** un `LiveBrowser` por sesión; falta un pool con límite de

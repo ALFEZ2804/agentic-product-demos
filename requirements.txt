@@ -7,7 +7,9 @@ pipecat-ai-prebuilt         # UI cliente de voz que sirve el runner en /client
 # Opcional (solo para `pipecat init`/scaffolding): pip install "pipecat-ai[cli]"
 
 # ── Motor de percepción / conducción del navegador ──
-playwright              # navegador (accesibilidad + acciones). Tras instalar: python -m playwright install chromium
+playwright==1.61.0      # navegador (accesibilidad + acciones). Tras instalar: python -m playwright install chromium
+                        # Pinneado: el Dockerfile usa la imagen mcr…/playwright:v1.61.0-noble y
+                        # Playwright exige que sus binarios casen con la versión del paquete.
 beautifulsoup4          # (batch) limpieza de DOM
 anthropic               # SDK de Claude (planner del batch: structured outputs)
 httpx

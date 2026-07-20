@@ -12,7 +12,14 @@ import contextlib
 import logging
 import os
 
-from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
+from playwright.async_api import (
+    Browser,
+    BrowserContext,
+    Page,
+    Playwright,
+    StorageState,
+    async_playwright,
+)
 
 from engine.executor import _apply_action, _origin, _resolve_field
 from engine.explorer import render_html
@@ -22,7 +29,9 @@ log = logging.getLogger(__name__)
 
 
 class LiveBrowser:
-    def __init__(self, storage_state: str | None = None, headless: bool = True):
+    # storage_state: ruta a un auth_state.json o el propio JSON ya parseado (en el deploy
+    # llega por variable de entorno, ver `_auth_state` en bot.py). Playwright admite ambos.
+    def __init__(self, storage_state: str | StorageState | None = None, headless: bool = True):
         self.storage_state = storage_state
         self.headless = headless
         # Se rellenan en start(); tipados como concretos para no comprobar None en cada método
@@ -35,7 +44,7 @@ class LiveBrowser:
         self._cursor = {"x": None, "y": None}  # estado que espera _apply_action (inerte sin cursor)
         self._started = False
         self._start_lock = asyncio.Lock()  # arranque idempotente (una sola instancia de Chromium)
-        self._lock = asyncio.Lock()        # serializa las acciones sobre la única página
+        self._lock = asyncio.Lock()  # serializa las acciones sobre la única página
         self.login_ok: bool | None = None  # None=sin muro; True/False=resultado del auto-login
 
     async def start(self) -> None:
