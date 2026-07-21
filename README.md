@@ -51,7 +51,8 @@ transporte SmallWebRTC sigue disponible como alternativa sin cuenta (misma lógi
 - **Target real de la prueba** (`https://metric-master-suite505.apps.rebolt.ai/`): está tras login
   Google/Convex. El navegador arranca logueado si existe un `auth_state.json` (formato
   `storage_state` de Playwright) en la raíz del repo. Ese fichero **no** se versiona y lo genera
-  el usuario exportando su sesión (ver `HANDOFF.md`). Se elige con `LIVE_TARGET_URL`; sin login,
+  el usuario exportando su sesión con `save_auth.py` (tampoco versionado: abre un navegador,
+  te logueas a mano y vuelca el estado). Se elige con `LIVE_TARGET_URL`; sin login,
   usa una URL pública (p. ej. `rebolt.ai`).
 
 ## Ejecutar el generador batch (secundario)
@@ -71,9 +72,14 @@ librerías de sistema: sin eso el build pasa pero el navegador revienta en runti
 imagen tiene que ir en paralelo con la versión de `playwright` de `requirements.txt`.
 
 Las claves van como variables de entorno del servicio (las de `.env.example`), **nunca en la
-imagen** — `.dockerignore` excluye `.env` y `auth_state.json`. Dos avisos:
+imagen** — `.dockerignore` excluye `.env` y `auth_state.json`. Avisos:
 
 - **No definas `PORT`** en Railway: lo inyecta la plataforma y el `CMD` lo lee de ahí.
+- **`DEMO_ACCESS_CODE`**: protege todo salvo la propia página. `/start`, `/api/offer` y los
+  websockets arrancan el bot, así que sin código cualquiera con la URL consume Daily, Anthropic,
+  Deepgram y ElevenLabs contra tus claves. La web pide el código solo si el servidor lo exige.
+- **`TARGET_EMAIL`/`TARGET_PASSWORD`** solo se autocompletan en el origen de `LIVE_TARGET_URL`.
+  Si defines credenciales, define también `LIVE_TARGET_URL`.
 - La sesión del target va en `AUTH_STATE_B64` (el `auth_state.json` en base64) si el login no es
   email+password. Con `TARGET_EMAIL`/`TARGET_PASSWORD` no hace falta.
 
@@ -86,6 +92,10 @@ imagen** — `.dockerignore` excluye `.env` y `auth_state.json`. Dos avisos:
   read_current_view, whats_learned) que conducen el navegador y devuelven lo que se ve.
 - **`live/knowledge.py`** — `KnowledgeState`: conocimiento que CRECE durante la llamada (gestión
   de contexto: prioriza, resume, marca huecos).
+- **`live/safety.py`** — `is_safe_target`: filtra qué URLs puede abrir el agente. La aplica
+  `LiveBrowser.open()`, así que cubre también la herramienta `open_url` del LLM.
+- **`live/frontend.py`** + **`live/static/live.html`** — la web del producto y el guard de acceso
+  (`AccessCodeGuard`, middleware ASGI).
 - **`engine/`** — capa reutilizada: `perception.py` (percepción por árbol de accesibilidad),
   `executor.py`/`cursor.py` (acciones de navegador), `planner.py` (guion del batch).
 - **`web/app.py`** — servidor del batch (FastAPI + WebSocket + screencast CDP).
@@ -99,6 +109,9 @@ imagen** — `.dockerignore` excluye `.env` y `auth_state.json`. Dos avisos:
 
 ## Notas
 
-- Todas las acciones del navegador son **seguras/no destructivas**: nunca envía formularios,
-  borra datos ni manda emails.
+- Las acciones del navegador son **seguras/no destructivas**: no envía formularios, no borra
+  datos ni manda emails. Matiz honesto: esto es una **regla del system prompt**, no una
+  restricción del código — `click` clica lo que el modelo nombre. La única excepción deliberada
+  es el auto-login, que sí envía el formulario, y solo en el origen de `LIVE_TARGET_URL`.
+- Las URLs sí están restringidas por código (`live/safety.py`): nada de direcciones internas.
 - El scaffold del bot sigue el patrón oficial de `pipecat init` para pipecat 1.5.

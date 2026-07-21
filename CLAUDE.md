@@ -39,11 +39,27 @@ para alinear con lo que la oferta nombra explícitamente.
   - Secretos por variables de entorno en Railway (nunca en la imagen): las de `.env.example`
     menos `PORT`, que lo inyecta la plataforma. `auth_state.json` viaja como `AUTH_STATE_B64`.
 
+Hardening ya hecho (todo salió de una revisión en frío que encontró los tres agujeros):
+- **Código de acceso por ALLOWLIST** (`DEMO_ACCESS_CODE`, cabecera `X-Demo-Code` o `?code=`).
+  Solo son públicas `PUBLIC_PATHS` (`/`, `/live`, `/config`, `/favicon.ico`); el resto exige código. Es un
+  middleware **ASGI puro**, no `BaseHTTPMiddleware`: ese solo ve scopes `http` y dejaría los
+  websockets del runner sin proteger. Ojo al tocarlo: filtrar por "las rutas que sé que cuestan
+  dinero" ya dejó `/api/offer` abierto una vez, y ese endpoint arranca el bot entero.
+  Sin la variable el servidor arranca ABIERTO y lo avisa por log.
+- **URLs filtradas en `live/safety.py`**, aplicado en `LiveBrowser.open()` — o sea en TODAS las
+  aperturas, incluida `open_url` del LLM. Filtrar solo la entrada de `/start` no servía: basta
+  pedirle por voz que abra otra cosa. Cuidado con las formas no canónicas de IPv4
+  (`2130706433`, `0177.0.0.1`, `127.1`): el navegador las resuelve y `ip_address()` no.
+- **Auto-login anclado al origen** (`LiveBrowser.login_origin`, derivado de `LIVE_TARGET_URL`).
+  Antes se rellenaba y enviaba `TARGET_EMAIL`/`TARGET_PASSWORD` en CUALQUIER página con un campo
+  de contraseña: pedir una demo de un login falso bastaba para robarlas.
+- **Secretos tachados en los logs** (`_install_log_redaction` en `bot.py`): el SDK de Deepgram
+  vuelca sus cabeceras —con la API key— en cada reconexión.
+
 Pendiente de implementar:
 - **Concurrencia/multiusuario:** un `LiveBrowser` por sesión; falta un pool con límite de
-  sesiones concurrentes (hoy la sala Daily se crea por llamada, sin límite ni auth en `/start`).
-- **Hardening pre-deploy:** `/start` no tiene auth y `targetUrl` es libre (riesgo SSRF/abuso);
-  la sala Daily es pública. Cerrar antes de exponer el servidor.
+  sesiones concurrentes (hoy la sala Daily se crea por llamada, sin límite).
+- La sala Daily creada es pública: quien tenga el enlace entra. Basta para una demo.
 
 Contexto de origen: es el sucesor en ambición de `karumi-voice-demo` (guion FIJO escrito a
 mano → guion DINÁMICO sobre apps que el agente no conoce). De ahí se portó la capa de voz.
@@ -60,7 +76,9 @@ mano → guion DINÁMICO sobre apps que el agente no conoce). De ahí se portó 
 
 Claves en `.env` (ver `.env.example`): `ANTHROPIC_API_KEY`, `DEEPGRAM_KEY`,
 `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `DAILY_API_KEY` (sala Daily), y opcionales
-`LIVE_TARGET_URL` (URL a demostrar) y `TARGET_EMAIL`/`TARGET_PASSWORD` (auto-login del target).
+`DEMO_ACCESS_CODE` (código de acceso; sin él el servidor queda abierto), `LIVE_TARGET_URL`
+(URL a demostrar), `TARGET_EMAIL`/`TARGET_PASSWORD` (auto-login del target) y `AUTH_STATE_B64`
+(sesión pre-autenticada para el deploy). `PORT` lo inyecta Railway: no lo definas tú.
 
 ## Mapa de archivos
 
@@ -78,6 +96,8 @@ Claves en `.env` (ver `.env.example`): `ANTHROPIC_API_KEY`, `DEEPGRAM_KEY`,
 - `tools.py` — herramientas del LLM (`open_url`, `navigate`, `click`, `type_text`,
   `read_current_view`, `whats_learned`) que conducen el navegador y devuelven lo que se ve.
 - `knowledge.py` — `KnowledgeState`: conocimiento que CRECE durante la llamada.
+- `safety.py` — `is_safe_target`: qué URLs puede abrir el agente. La aplica `browser.open()`,
+  así que cubre TODAS las aperturas (incluida `open_url`, que dispara el LLM).
 - `video.py` — `BrowserVideoTrack`: publica la pantalla del navegador como cámara del bot (Daily).
 - `frontend.py` + `static/live.html` — la web del producto (`/`): caja de URL → crea la sala
   Daily (`/start`) y embebe la videollamada.
@@ -136,9 +156,10 @@ Aplica la skill **`python-clean-async`**. Lo que más muerde aquí:
   (son instancias compartidas/ajenas). Está fijado en el system prompt de `planner.py`.
 - En los `<select>`, capturar el atributo **`value`** del `<option>`, no solo el texto
   visible: es lo que Playwright necesita para seleccionar de verdad.
-- **Quedan `.js` de la etapa Node** (`engine/cursor.js`, `engine/reveal.js`) como referencia
-  del port. No son código vivo — no los edites pensando que lo son ni los uses de fuente
-  de verdad. Borrarlos cuando el port esté cerrado.
+- **`engine/cursor.js` y `engine/reveal.js` SÍ están vivos.** Parecen restos de la etapa Node,
+  pero `engine/cursor.py` los lee EN TIEMPO DE IMPORT (`CURSOR_SCRIPT`, `_REVEAL_JS`): se
+  inyectan en la página con `add_init_script`/`evaluate`. Borrarlos rompe el batch al importar.
+  (Este fichero afirmó durante semanas que eran borrables; lo cazó una revisión de coherencia.)
 - `ruff.toml` ignora `E501` en los ficheros con JS embebido y prompts largos
   (`perception.py`, `explorer.py`, `planner.py`, `live/tools.py`). Es deliberado.
 - **No hay tests todavía.** Si añades alguno: lógica pura con pytest, y Playwright contra
@@ -151,4 +172,5 @@ Fases del port (`PORTING.md` tiene el detalle):
 2. **Cerebro** — herramientas que conducen el navegador: dada una URL sabe hablar del producto. ✅
 3. **Aprendizaje en vivo** — el LLM abre/navega la web bajo demanda y el contexto crece. ✅
 4. **Navegador embebido** — la pantalla del agente va como su cámara en la sala Daily. ✅
-5. **Robustez + hardening** — pool de sesiones, auth en `/start`, acciones seguras. *Pendiente.*
+5. **Robustez + hardening** — código de acceso, filtro de URLs y anclaje del auto-login: ✅
+   (ver "Hardening ya hecho" arriba). Queda el pool de sesiones concurrentes. *Parcial.*

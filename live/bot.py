@@ -19,6 +19,7 @@ import asyncio
 import base64
 import json
 import os
+from typing import TYPE_CHECKING, cast
 
 from dotenv import load_dotenv
 from loguru import logger
@@ -42,12 +43,39 @@ from pipecat.transports.daily.transport import DailyParams, DailyTransport
 from pipecat.workers.runner import WorkerRunner
 from playwright.async_api import StorageState
 
+from engine.executor import _origin
 from live.browser import LiveBrowser
 from live.knowledge import KnowledgeState
+from live.safety import is_safe_target
 from live.tools import build_tools
 from live.video import BrowserVideoTrack
 
+if TYPE_CHECKING:  # `Record` solo existe en los stubs de loguru, no en runtime
+    from loguru import Record
+
 load_dotenv()  # ANTHROPIC / ELEVENLABS / DEEPGRAM del .env del repo (no pisa env reales del deploy)
+
+
+# El SDK de Deepgram vuelca las cabeceras enteras al reconectar, `Authorization: Token <clave>`
+# incluido, y eso acaba en el recolector de logs del deploy. En vez de perseguir a cada SDK,
+# tachamos los secretos del entorno en cualquier línea de log. El patcher es global y sobrevive
+# al `logger.remove()`/`add()` que hace el runner al arrancar.
+def _install_log_redaction() -> None:
+    secrets_seen = [
+        value
+        for name, value in os.environ.items()
+        if len(value) >= 12
+        and any(hint in name for hint in ("KEY", "TOKEN", "PASSWORD", "SECRET", "AUTH_STATE"))
+    ]
+
+    def _redact(record: "Record") -> None:
+        message = record["message"]
+        for secret in secrets_seen:
+            if secret in message:
+                message = message.replace(secret, "«redacted»")
+        record["message"] = message
+
+    logger.configure(patcher=_redact)
 
 
 def _deepgram_key() -> str:
@@ -63,10 +91,20 @@ def _auth_state() -> str | StorageState | None:
     raw = os.environ.get("AUTH_STATE_B64")
     if raw:
         try:
-            return json.loads(base64.b64decode(raw))
+            decoded = json.loads(base64.b64decode(raw))
         except ValueError:  # binascii.Error y JSONDecodeError heredan de ValueError
             # Sin sesión el agente se planta en el login: hay que verlo en los logs, no callarlo.
             logger.error("AUTH_STATE_B64 no es base64 de un JSON válido; se ignora")
+        else:
+            # Tiene que ser el objeto de storage_state. Un JSON de otro tipo se colaba: si es un
+            # string, Playwright lo interpreta como RUTA de fichero y revienta con
+            # FileNotFoundError ya dentro de la llamada; si es null, se saltaba el fallback.
+            if isinstance(decoded, dict):
+                return cast(StorageState, decoded)
+            logger.error(
+                "AUTH_STATE_B64 decodifica a {}, se esperaba un objeto JSON; se ignora",
+                type(decoded).__name__,
+            )
     return "auth_state.json" if os.path.exists("auth_state.json") else None
 
 
@@ -80,8 +118,13 @@ SYSTEM_PROMPT = (
     " screen.\n"
     "\nHow to behave:\n"
     "- Speak like a person on a call: ONE or TWO short sentences per turn, no lists, no markdown.\n"
-    "- Greet in one sentence when the call starts, then open the product and start showing it,"
-    " narrating what you discover as it loads ('let me pull this up… ok, I can see…').\n"
+    "- You have NO script. This is a conversation, not a presentation: what you show next should"
+    " follow from what the person says, asks or reacts to — not from a fixed running order.\n"
+    "- Open differently every time. Do not reuse a formula. Depending on the moment you might ask"
+    " what they'd like to see first, ask what they do so you can aim the demo, or just pull the"
+    " product up and react out loud to whatever is actually on screen.\n"
+    "- Ask rather than assume. A short question ('what's your role?', 'more the data side or the"
+    " admin side?') is worth more than a canned tour, and it decides where you go next.\n"
     "- Only describe what you actually see in tool results. NEVER invent features or numbers.\n"
     "- The product may contain PLACEHOLDERS (e.g. a chart that says 'Chart visualization would go"
     " here') or obviously BROKEN mock data (e.g. '0.845', '96.168%'). Be honest: say 'this looks"
@@ -96,17 +139,22 @@ SYSTEM_PROMPT = (
 def _target_url(runner_args: RunnerArguments) -> str:
     # URL a demostrar: la que el usuario escribe en la web (body.targetUrl de /start) tiene
     # prioridad; si no, la de LIVE_TARGET_URL; si no, el agente la pide por voz.
+    # El filtro se repite en LiveBrowser.open(): aquí solo se elige qué proponerle al agente,
+    # la barrera de verdad está en el navegador (open_url también entra por ahí).
     body = getattr(runner_args, "body", None)
     if isinstance(body, dict) and body.get("targetUrl"):
-        return str(body["targetUrl"]).strip()
+        candidate = str(body["targetUrl"]).strip()
+        if is_safe_target(candidate):
+            return candidate
+        logger.warning("targetUrl rechazada por no ser pública: {}", candidate)
     return (os.environ.get("LIVE_TARGET_URL") or "").strip()
 
 
 def _system_instruction(target: str) -> str:
     if target:
         return SYSTEM_PROMPT + (
-            f"\n\nThe product to demo is at: {target}. As soon as you've greeted the person,"
-            " call open_url with it and begin the live walkthrough."
+            f"\n\nThe product to demo is at: {target}. Call open_url with it when it fits the"
+            " conversation — early, but you choose how you get there and what you look at first."
         )
     return SYSTEM_PROMPT
 
@@ -114,7 +162,15 @@ def _system_instruction(target: str) -> str:
 async def run_bot(
     transport: BaseTransport, runner_args: RunnerArguments, *, send_video: bool = False
 ) -> None:
-    browser = LiveBrowser(storage_state=_auth_state())
+    target = _target_url(runner_args)
+    # Las credenciales solo se autocompletan en el origen del target configurado por NOSOTROS
+    # (LIVE_TARGET_URL), nunca en el que venga en la petición: si no, basta pedir una demo de un
+    # login falso para que el agente teclee y envíe TARGET_EMAIL/TARGET_PASSWORD ahí.
+    configured = (os.environ.get("LIVE_TARGET_URL") or "").strip()
+    browser = LiveBrowser(
+        storage_state=_auth_state(),
+        login_origin=_origin(configured) if configured else None,
+    )
     state = KnowledgeState()
 
     stt = DeepgramSTTService(api_key=_deepgram_key())
@@ -126,7 +182,7 @@ async def run_bot(
         api_key=os.environ["ANTHROPIC_API_KEY"],
         settings=AnthropicLLMService.Settings(
             model=os.environ.get("CLAUDE_MODEL", "claude-opus-4-8"),
-            system_instruction=_system_instruction(_target_url(runner_args)),
+            system_instruction=_system_instruction(target),
         ),
     )
 
@@ -209,4 +265,5 @@ if __name__ == "__main__":
 
     import live.frontend  # noqa: F401  registra la página (/ y /live) en el app del runner
 
+    _install_log_redaction()  # antes de arrancar: el runner reconfigura los sinks, no el patcher
     main()

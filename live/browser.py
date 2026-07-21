@@ -24,6 +24,7 @@ from playwright.async_api import (
 from engine.executor import _apply_action, _origin, _resolve_field
 from engine.explorer import render_html
 from engine.perception import ViewKnowledge, read_view
+from live.safety import is_safe_target
 
 log = logging.getLogger(__name__)
 
@@ -31,9 +32,16 @@ log = logging.getLogger(__name__)
 class LiveBrowser:
     # storage_state: ruta a un auth_state.json o el propio JSON ya parseado (en el deploy
     # llega por variable de entorno, ver `_auth_state` en bot.py). Playwright admite ambos.
-    def __init__(self, storage_state: str | StorageState | None = None, headless: bool = True):
+    # login_origin: único origen donde se permite autocompletar TARGET_EMAIL/TARGET_PASSWORD.
+    def __init__(
+        self,
+        storage_state: str | StorageState | None = None,
+        headless: bool = True,
+        login_origin: str | None = None,
+    ):
         self.storage_state = storage_state
         self.headless = headless
+        self.login_origin = login_origin
         # Se rellenan en start(); tipados como concretos para no comprobar None en cada método
         # (ensure_started garantiza que existen antes de usarse; close() los vuelve a None).
         self._pw: Playwright = None  # type: ignore[assignment]
@@ -64,7 +72,12 @@ class LiveBrowser:
                 await self.start()
 
     # Abre la URL, entra si hay muro de login, y percibe la primera vista (con su menú).
+    # Rechaza aquí lo que no sea público: esta es la ÚNICA puerta por la que pasan todas las
+    # aperturas, incluida la herramienta open_url que dispara el LLM (y que por tanto puede
+    # venir de lo que le pida el usuario por voz o de lo que lea en una página).
     async def open(self, url: str) -> ViewKnowledge:
+        if not is_safe_target(url):
+            raise ValueError(f"URL no permitida (no es una dirección pública): {url}")
         async with self._lock:
             await self.ensure_started()
             self.origin = _origin(url)
@@ -83,6 +96,18 @@ class LiveBrowser:
             has_pw = await pw.count() > 0 and await pw.is_visible()
         if not has_pw:
             return None  # no hay muro de login
+
+        # SOLO en el origen del target. Sin esto, cualquier página con un campo de contraseña
+        # (p. ej. una URL que nos pasen apuntando a un login falso) recibiría las credenciales
+        # reales rellenadas y enviadas por nosotros: robo de credenciales en un paso.
+        here = _origin(self.page.url)
+        if self.login_origin and here != self.login_origin:
+            log.warning(
+                "login detectado en %s, que no es el target (%s): no se autocompleta",
+                here,
+                self.login_origin,
+            )
+            return False
 
         email = os.environ.get("TARGET_EMAIL")
         password = os.environ.get("TARGET_PASSWORD")

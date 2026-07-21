@@ -16,3 +16,7 @@ shots/
 auth_state.json
 auth_state.json:Zone.Identifier
 save_auth.py
+# Perfil de Chrome con cookies de sesión reales (12 MB). Lo excluye .gitignore, así que por la
+# ruta de GitHub no llega; pero un `docker build .` o un `railway up` desde este directorio sí
+# lo hornearía en la imagen.
+.auth_profile/

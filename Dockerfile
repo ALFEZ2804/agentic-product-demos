@@ -23,6 +23,8 @@ COPY . .
 # Railway inyecta el puerto en $PORT.
 # --host 0.0.0.0 es obligatorio: el runner de pipecat escucha en localhost por defecto y
 # el contenedor no recibiría tráfico externo (fallo silencioso: build verde, 502 al entrar).
+# `exec`: sin él PID 1 es el `sh` y Python queda de hijo, así que el SIGTERM de un redeploy no
+# le llega — no corre el `finally` que cierra el navegador y Chromium acaba muriendo de SIGKILL.
 # `python3`, no `python`: en Ubuntu el alias corto puede no existir y daría un contenedor que
 # revienta al arrancar con el build en verde.
-CMD ["sh", "-c", "python3 -m live.bot --host 0.0.0.0 --port ${PORT:-3000}"]
+CMD ["sh", "-c", "exec python3 -m live.bot --host 0.0.0.0 --port ${PORT:-3000}"]

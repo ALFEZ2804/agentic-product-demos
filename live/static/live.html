@@ -48,6 +48,13 @@
   }
   input[type=url]::placeholder{color:#6f6a5c}
   input[type=url]:focus{border-color:rgba(255,171,61,.5);box-shadow:0 0 0 3px rgba(255,171,61,.12)}
+  input[type=password]{
+    background:var(--surface);border:1px solid var(--line);border-radius:12px;
+    color:var(--ink);font-family:var(--sans);font-size:15px;padding:14px 16px;outline:none;
+  }
+  input[type=password]::placeholder{color:#6f6a5c}
+  input[type=password]:focus{border-color:rgba(255,171,61,.5);box-shadow:0 0 0 3px rgba(255,171,61,.12)}
+  input[hidden]{display:none}
   button{
     font-family:var(--sans);font-weight:700;font-size:15px;color:#1a1206;white-space:nowrap;
     background:linear-gradient(180deg,var(--amber-soft),var(--amber));
@@ -89,6 +96,7 @@
                value="https://metric-master-suite505.apps.rebolt.ai/" required />
         <button id="start" type="submit">Start the call</button>
       </div>
+      <input id="code" type="password" placeholder="Access code" hidden />
       <div id="status"></div>
     </form>
   </div>
@@ -111,9 +119,26 @@
   const statusEl = document.getElementById('status');
   const holder = document.getElementById('call');
   const roomLabel = document.getElementById('roomLabel');
+  const codeInput = document.getElementById('code');
   const setStatus = (t) => { statusEl.textContent = t || ''; };
 
   let callFrame = null;
+
+  // El servidor decide si /start exige código; solo enseñamos el campo cuando hace falta.
+  // sessionStorage para no tener que reescribirlo en cada intento de la misma sesión.
+  // Si /config falla, enseñamos el campo igualmente: dejarlo oculto ante la duda te deja con un
+  // 401 y ningún sitio donde escribir el código. La promesa se guarda para que un submit
+  // temprano espere a la respuesta en vez de salir con la cabecera vacía.
+  const ready = fetch('/config')
+    .then(r => r.json())
+    .then(cfg => cfg.requiresCode)
+    .catch(() => true)
+    .then(needed => {
+      if (needed) {
+        codeInput.hidden = false;
+        codeInput.value = sessionStorage.getItem('demoCode') || '';
+      }
+    });
 
   // Vuelve a la pantalla inicial (la caja de URL) al salir de la llamada. No borra el estado:
   // si venimos de un error, el mensaje debe seguir visible (lo limpia el siguiente intento).
@@ -130,8 +155,12 @@
     btn.disabled = true; btn.classList.add('loading');
     setStatus('Creating the room and bringing the agent in…');
     try {
+      await ready;  // evita la carrera: si aún no sabemos si hace falta código, esperamos
+      const code = codeInput.value.trim();
+      if (code) sessionStorage.setItem('demoCode', code);
       const res = await fetch('/start', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Demo-Code': code },
         body: JSON.stringify({
           transport: 'daily',
           createDailyRoom: true,
@@ -139,6 +168,7 @@
           dailyRoomProperties: { enable_prejoin_ui: false, start_video_off: true }
         })
       });
+      if (res.status === 401) throw new Error('wrong access code');
       if (!res.ok) throw new Error('start ' + res.status);
       const data = await res.json();
       const room = data.dailyRoom;

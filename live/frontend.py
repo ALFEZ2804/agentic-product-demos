@@ -6,12 +6,80 @@
 # La pantalla del agente se ve como el VÍDEO del bot dentro de la propia llamada Daily (ver
 # live/video.py), así que no hace falta un screencast aparte.
 
+import os
+import secrets
 from pathlib import Path
+from urllib.parse import parse_qs
 
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
+from loguru import logger
 from pipecat.runner.run import app
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 STATIC = Path(__file__).parent / "static"
+
+# Código de acceso para /start. Sin esto el endpoint queda abierto a internet: cualquiera que
+# tenga la URL crea salas Daily y quema tokens de Anthropic/ElevenLabs contra nuestras claves.
+# Si no está definido se sirve abierto (cómodo en local) pero se avisa en el arranque.
+ACCESS_CODE = os.environ.get("DEMO_ACCESS_CODE", "").strip()
+if not ACCESS_CODE:
+    logger.warning(
+        "DEMO_ACCESS_CODE no definido: /start queda ABIERTO (vale en local, no en el deploy)"
+    )
+
+
+# Rutas que se sirven SIN código: solo lo justo para pintar la página y preguntar si hace falta
+# código. Todo lo demás va protegido por defecto (allowlist, no blocklist): el runner registra
+# varios endpoints que arrancan el bot — /api/offer, /sessions/{id}/api/offer, los websockets —
+# y filtrar por "los que sé que cuestan dinero" ya dejó fuera a /api/offer una vez.
+PUBLIC_PATHS = frozenset({"/", "/live", "/config", "/favicon.ico"})
+
+
+class AccessCodeGuard:
+    """Exige el código de acceso en todo lo que no esté en PUBLIC_PATHS.
+
+    Middleware ASGI puro, no `BaseHTTPMiddleware`: ese solo recibe scopes `http`, así que es
+    estructuralmente incapaz de proteger los websockets del runner (`/ws`, `/ws-client`).
+    """
+
+    def __init__(self, app: ASGIApp, code: str) -> None:
+        self.app = app
+        # En bytes: `compare_digest` con str lanza TypeError si hay un carácter no ASCII, y las
+        # cabeceras llegan decodificadas en latin-1. Con un código acentuado, o con un byte raro
+        # en la cabecera, el endpoint devolvía 500 a todo el mundo.
+        self.code = code.encode("utf-8")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket") or self._allowed(scope):
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})  # 1008 = policy violation
+        else:
+            await JSONResponse({"error": "invalid access code"}, status_code=401)(
+                scope, receive, send
+            )
+
+    def _allowed(self, scope: Scope) -> bool:
+        if scope.get("path", "") in PUBLIC_PATHS:
+            return True
+        for name, value in scope.get("headers", []):
+            if name == b"x-demo-code":
+                return secrets.compare_digest(value, self.code)
+        # Los websockets del navegador no pueden llevar cabeceras propias: se acepta ?code=.
+        params = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+        sent = params.get("code", [""])[0]
+        return secrets.compare_digest(sent.encode("utf-8"), self.code)
+
+
+if ACCESS_CODE:
+    app.add_middleware(AccessCodeGuard, code=ACCESS_CODE)
+
+
+# La página pregunta si hace falta código para enseñar el campo solo cuando toca.
+@app.get("/config")
+async def config() -> JSONResponse:
+    return JSONResponse({"requiresCode": bool(ACCESS_CODE)})
 
 
 def _index() -> HTMLResponse:
