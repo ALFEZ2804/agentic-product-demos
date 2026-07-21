@@ -99,7 +99,9 @@ def build_tools(browser: LiveBrowser, state: KnowledgeState) -> list[FunctionSch
             description="Open a website by URL and perceive its first view. Call this first to "
             "start the demo. Returns the product's apparent purpose, its navigation menu and "
             "the content of the landing view.",
-            properties={"url": {"type": "string", "description": "The URL to open (e.g. rebolt.ai)."}},
+            properties={
+                "url": {"type": "string", "description": "The URL to open (e.g. rebolt.ai)."}
+            },
             required=["url"],
             handler=open_url,
         ),
@@ -115,7 +117,12 @@ def build_tools(browser: LiveBrowser, state: KnowledgeState) -> list[FunctionSch
             name="navigate",
             description="Click a MENU/navigation item by its exact visible text to move to that "
             "section, then perceive it. Use the labels from the navigation menu.",
-            properties={"section": {"type": "string", "description": "Exact menu item text, e.g. 'Dashboard'."}},
+            properties={
+                "section": {
+                    "type": "string",
+                    "description": "Exact menu item text, e.g. 'Dashboard'.",
+                }
+            },
             required=["section"],
             handler=navigate,
         ),
@@ -132,8 +139,14 @@ def build_tools(browser: LiveBrowser, state: KnowledgeState) -> list[FunctionSch
             description="Type a value into a text field (e.g. a search box) to demonstrate it. "
             "Safe only: never submit forms, delete data or send anything.",
             properties={
-                "field": {"type": "string", "description": "Field label/placeholder, e.g. 'Search members...'."},
-                "value": {"type": "string", "description": "Text to type; use realistic values you saw."},
+                "field": {
+                    "type": "string",
+                    "description": "Field label/placeholder, e.g. 'Search members...'.",
+                },
+                "value": {
+                    "type": "string",
+                    "description": "Text to type; use realistic values you saw.",
+                },
             },
             required=["field", "value"],
             handler=type_text,
