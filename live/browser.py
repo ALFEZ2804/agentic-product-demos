@@ -15,8 +15,10 @@ import os
 from playwright.async_api import (
     Browser,
     BrowserContext,
+    Error,
     Page,
     Playwright,
+    Route,
     StorageState,
     async_playwright,
 )
@@ -61,8 +63,30 @@ class LiveBrowser:
         self.ctx = await self.browser.new_context(
             viewport={"width": 1280, "height": 800}, storage_state=self.storage_state
         )
+        # Guard de RED, best-effort. Cubre la navegación directa y los subrecursos de una sola
+        # función, sin depender de filtrar en cada entrada (open, navigate...). Pero NO es
+        # hermético y no se pretende que lo sea: `context.route` no ve las redirecciones 3xx del
+        # servidor ni el handshake de los WebSockets, y `is_safe_target` no resuelve DNS, así que
+        # un `nip.io` o un redirect a una IP interna se cuelan. La barrera real contra una URL
+        # HOSTIL es aislar la red del contenedor (ver CRITICA.md). Aquí el target es de confianza,
+        # así que esto sobra de facto; se deja como defensa en profundidad barata.
+        await self.ctx.route("**/*", self._guard_request)
         self.page = await self.ctx.new_page()
         self._started = True
+
+    async def _guard_request(self, route: Route) -> None:
+        url = route.request.url
+        # data:/blob:/about: no salen a la red; is_safe_target los rechazaría por esquema.
+        allowed = url.startswith(("data:", "blob:", "about:")) or is_safe_target(url)
+        try:
+            if allowed:
+                await route.continue_()
+            else:
+                log.warning("guard de red: petición bloqueada -> %s", url)
+                await route.abort()
+        except Error:
+            # La petición ya no existe (página navegada/cerrada). No es un fallo del guard.
+            pass
 
     # Arranca el navegador si aún no lo está. El lock evita que dos llamadas concurrentes
     # (pre-calentado al conectar + primera tool) lancen dos Chromium.
@@ -72,9 +96,10 @@ class LiveBrowser:
                 await self.start()
 
     # Abre la URL, entra si hay muro de login, y percibe la primera vista (con su menú).
-    # Rechaza aquí lo que no sea público: esta es la ÚNICA puerta por la que pasan todas las
-    # aperturas, incluida la herramienta open_url que dispara el LLM (y que por tanto puede
-    # venir de lo que le pida el usuario por voz o de lo que lea en una página).
+    # La comprobación de aquí es solo para dar un error claro y temprano ("no puedo abrir eso")
+    # en vez de una página en blanco. La barrera de seguridad es `_guard_request`, en la red:
+    # este método NO es la única puerta —`navigate` llega por `act()`— y creer que lo era fue
+    # exactamente el agujero que encontró la revisión.
     async def open(self, url: str) -> ViewKnowledge:
         if not is_safe_target(url):
             raise ValueError(f"URL no permitida (no es una dirección pública): {url}")
@@ -84,6 +109,21 @@ class LiveBrowser:
             await render_html(self.page, url)
             self.login_ok = await self._maybe_login()  # None=sin muro; False=no se pudo entrar
             return await read_view(self.page, label="(inicio)", want_nav=True, want_shot=False)
+
+    # ¿La página está AHORA MISMO en el origen donde se permite autocompletar? Se consulta varias
+    # veces durante el login porque la página puede navegar entre medias.
+    def _on_login_origin(self) -> bool:
+        # En minúsculas los dos: Chromium devuelve el host normalizado, pero LIVE_TARGET_URL la
+        # escribe una persona y un `https://App.example.com` no casaría nunca.
+        here = _origin(self.page.url).lower()
+        if here == (self.login_origin or "").lower():
+            return True
+        log.warning(
+            "la página está en %s, no en el target (%s): no se autocompleta",
+            here,
+            self.login_origin,
+        )
+        return False
 
     # Si la vista es un muro de login y hay credenciales en el entorno (TARGET_EMAIL/PASSWORD),
     # entra ANTES de que el agente perciba nada: el login lo hace la fontanería, no el LLM, así
@@ -100,13 +140,13 @@ class LiveBrowser:
         # SOLO en el origen del target. Sin esto, cualquier página con un campo de contraseña
         # (p. ej. una URL que nos pasen apuntando a un login falso) recibiría las credenciales
         # reales rellenadas y enviadas por nosotros: robo de credenciales en un paso.
-        here = _origin(self.page.url)
-        if self.login_origin and here != self.login_origin:
-            log.warning(
-                "login detectado en %s, que no es el target (%s): no se autocompleta",
-                here,
-                self.login_origin,
-            )
+        # FAIL-CLOSED: sin origen configurado no se autocompleta nunca. Antes, `if self.login_origin
+        # and ...` desactivaba la comprobación entera cuando LIVE_TARGET_URL estaba vacío — que es
+        # una configuración documentada como válida.
+        if not self.login_origin:
+            log.warning("hay un login pero no hay LIVE_TARGET_URL: no se autocompleta nada")
+            return False
+        if not self._on_login_origin():
             return False
 
         email = os.environ.get("TARGET_EMAIL")
@@ -119,10 +159,20 @@ class LiveBrowser:
         em = await _resolve_field(self.page, "Email")
         if em is None:
             em = self.page.locator('input[type="email"], input[name="email"]').first
+
+        # Revalidar JUSTO ANTES de teclear. Entre la comprobación de arriba y este punto pasan
+        # ~1,5s resolviendo el campo, y una página puede redirigir en esa ventana (probado: un
+        # `setTimeout(() => location.href = evil, 1800)` se llevaba las credenciales).
+        if not self._on_login_origin():
+            return False
         with contextlib.suppress(Exception):
             await em.fill(email)
         await pw.fill(password)  # fill() emite eventos input -> React habilita el botón Sign In
         await self.page.wait_for_timeout(300)  # deja que React habilite el botón
+
+        # Y otra vez antes de ENVIAR, que es el paso que entrega las credenciales.
+        if not self._on_login_origin():
+            return False
 
         btn = self.page.get_by_role("button", name="Sign In")
         try:

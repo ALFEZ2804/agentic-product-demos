@@ -1,6 +1,9 @@
-# Barreras de seguridad del agente. Viven aparte porque las usan a la vez `bot.py` (al recibir
-# la URL de /start) y `browser.py` (en CADA navegación, incluida la herramienta open_url que
-# maneja el LLM): filtrar solo en la entrada dejaba pasar todo lo que pidiera el modelo por voz.
+# Filtro best-effort de URLs: rechaza esquemas raros y las direcciones internas más obvias
+# (loopback, RFC1918, link-local/metadatos, y sus disfraces numéricos/unicode). Lo usan `bot.py`
+# (al recibir la URL) y el guard de red de `browser.py`. NO es hermético: no resuelve DNS, así
+# que un nombre público que apunte a una IP interna (p. ej. `nip.io`) se cuela. Cerrar eso de
+# verdad es aislamiento de red del contenedor, no código (ver CRITICA.md). Con el target de
+# confianza de la demo esto basta.
 
 import ipaddress
 import socket
@@ -8,6 +11,12 @@ from urllib.parse import urlparse
 
 # Hosts que nunca se abren aunque resuelvan a una IP pública.
 _BLOCKED_NAMES = frozenset({"localhost", "metadata.google.internal", "metadata"})
+# Sufijos bloqueados. `.localhost` entero: Chromium resuelve CUALQUIER subdominio suyo a
+# loopback sin pasar por DNS (RFC 6761), así que `spam.localhost` llega al propio contenedor.
+_BLOCKED_SUFFIXES = (".internal", ".local", ".localhost")
+# Separadores que el navegador (WHATWG) trata como punto al partir el host, y que `ip_address`
+# no reconoce: `127。0。0。1` se colaba como "nombre de dominio" y Chromium lo resolvía a loopback.
+_UNICODE_DOTS = ("。", "．", "｡")
 
 
 def _as_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
@@ -43,9 +52,12 @@ def is_safe_target(url: str) -> bool:
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return False
 
+    host = parsed.hostname.lower()
+    for dot in _UNICODE_DOTS:
+        host = host.replace(dot, ".")
     # El punto final ("localhost.") es válido en DNS y equivale al nombre sin punto.
-    host = parsed.hostname.lower().rstrip(".")
-    if host in _BLOCKED_NAMES or host.endswith(".internal") or host.endswith(".local"):
+    host = host.rstrip(".")
+    if host in _BLOCKED_NAMES or host.endswith(_BLOCKED_SUFFIXES):
         return False
 
     ip = _as_ip(host)

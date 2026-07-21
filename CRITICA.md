@@ -48,6 +48,28 @@ integración in-app y enlaces salientes, y sincroniza las transcripciones con el
 - **Steerable**: herramientas `navigate/click/type_text/read_current_view` conducen un navegador
   real; el usuario redirige la demo por voz.
 
+## Nota de seguridad (decisión de alcance, no descuido)
+
+Un agente que navega una URL arbitraria es, por definición, un vector de **SSRF**: el navegador
+corre en nuestra infraestructura, así que una URL hostil puede apuntarlo a direcciones internas
+(loopback, red privada, el endpoint de metadatos de la nube) y hacer que las **narre o las
+muestre** como vídeo. Esto es intrínseco al producto de Karumi, no de esta implementación.
+
+Lo cerré hasta donde tiene sentido cerrarlo en código y no más, a propósito:
+
+- **Coste**: `/start` (y todo lo que arranca el bot) exige un código de acceso. Esto protege de
+  verdad: sin él, cualquiera con la URL quema tokens de las APIs.
+- **SSRF**: un filtro best-effort (`live/safety.py`) bloquea las direcciones internas obvias y
+  sus disfraces. Es honestamente **incompleto**: `context.route` no ve las redirecciones 3xx del
+  servidor ni los WebSockets, y no resuelve DNS, así que un `nip.io` o un redirect se cuelan.
+
+La razón de no ir más allá es de criterio, no de tiempo: **la SSRF de un agente que navega no se
+cierra en la aplicación, se cierra aislando la red del contenedor** (política de egress, resolver
+DNS forzado, un netns sin ruta a rangos internos). Filtrar destinos en Python es una carrera que
+se pierde — lo comprobé: cada barrera que puse en código tenía una fuga un nivel por debajo. Para
+esta entrega el target es fijo y de confianza, así que el vector práctico es nulo; para un
+producto con caja de URL abierta, el cierre correcto es infraestructura, y así lo dejo anotado.
+
 ## Límite honesto
 
 Una crítica completa del agente en vivo exige una **llamada real con audio**. Aquí evalúo su

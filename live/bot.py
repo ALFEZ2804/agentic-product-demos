@@ -56,16 +56,18 @@ if TYPE_CHECKING:  # `Record` solo existe en los stubs de loguru, no en runtime
 load_dotenv()  # ANTHROPIC / ELEVENLABS / DEEPGRAM del .env del repo (no pisa env reales del deploy)
 
 
-# El SDK de Deepgram vuelca las cabeceras enteras al reconectar, `Authorization: Token <clave>`
-# incluido, y eso acaba en el recolector de logs del deploy. En vez de perseguir a cada SDK,
-# tachamos los secretos del entorno en cualquier línea de log. El patcher es global y sobrevive
-# al `logger.remove()`/`add()` que hace el runner al arrancar.
+# Tacha los secretos del entorno en las líneas de log que pasan por loguru (el logging de
+# pipecat). El patcher sobrevive al `logger.remove()`/`add()` que hace el runner al arrancar.
+# NOTA honesta: NO cubre el `logging` estándar de terceros (el SDK de Deepgram vuelca su
+# Authorization ahí al reconectar), porque enganchar ese canal de forma fiable es más lío del que
+# merece — esos logs son privados del deploy, no públicos. Se intentó y no enganchaba; mejor no
+# dejar teatro roto que dé falsa sensación de cobertura.
 def _install_log_redaction() -> None:
+    hints = ("KEY", "TOKEN", "PASSWORD", "SECRET", "AUTH_STATE", "CODE")
     secrets_seen = [
         value
         for name, value in os.environ.items()
-        if len(value) >= 12
-        and any(hint in name for hint in ("KEY", "TOKEN", "PASSWORD", "SECRET", "AUTH_STATE"))
+        if len(value) >= 12 and any(hint in name for hint in hints)
     ]
 
     def _redact(record: "Record") -> None:
@@ -76,6 +78,9 @@ def _install_log_redaction() -> None:
         record["message"] = message
 
     logger.configure(patcher=_redact)
+
+
+_install_log_redaction()  # al importar, no en __main__: así cubre cualquier entrypoint
 
 
 def _deepgram_key() -> str:
@@ -136,33 +141,45 @@ SYSTEM_PROMPT = (
 )
 
 
-def _target_url(runner_args: RunnerArguments) -> str:
-    # URL a demostrar: la que el usuario escribe en la web (body.targetUrl de /start) tiene
-    # prioridad; si no, la de LIVE_TARGET_URL; si no, el agente la pide por voz.
-    # El filtro se repite en LiveBrowser.open(): aquí solo se elige qué proponerle al agente,
-    # la barrera de verdad está en el navegador (open_url también entra por ahí).
+def _target_url(runner_args: RunnerArguments) -> tuple[str, bool]:
+    """(url a demostrar, si se rechazó la que pidió el usuario).
+
+    La barrera de verdad es el guard de red del navegador; aquí solo se decide qué proponerle
+    al agente. Se devuelve el rechazo para poder DECIRLO: sustituir la URL pedida por la de por
+    defecto en silencio hacía que el cliente pidiera su producto y viera otro sin enterarse.
+    """
+    fallback = (os.environ.get("LIVE_TARGET_URL") or "").strip()
     body = getattr(runner_args, "body", None)
     if isinstance(body, dict) and body.get("targetUrl"):
         candidate = str(body["targetUrl"]).strip()
         if is_safe_target(candidate):
-            return candidate
+            return candidate, False
         logger.warning("targetUrl rechazada por no ser pública: {}", candidate)
-    return (os.environ.get("LIVE_TARGET_URL") or "").strip()
+        return fallback, True
+    return fallback, False
 
 
-def _system_instruction(target: str) -> str:
+def _system_instruction(target: str, rejected: bool = False) -> str:
+    prompt = SYSTEM_PROMPT
+    if rejected:
+        # Que lo diga en voz alta: el usuario pidió una URL y le vamos a enseñar otra.
+        prompt += (
+            "\n\nIMPORTANT: the URL this person asked for was refused for security reasons (it"
+            " pointed at a private or internal address). Tell them so, plainly, before you show"
+            " anything else. Do not pretend the product below is the one they asked for."
+        )
     if target:
-        return SYSTEM_PROMPT + (
+        prompt += (
             f"\n\nThe product to demo is at: {target}. Call open_url with it when it fits the"
             " conversation — early, but you choose how you get there and what you look at first."
         )
-    return SYSTEM_PROMPT
+    return prompt
 
 
 async def run_bot(
     transport: BaseTransport, runner_args: RunnerArguments, *, send_video: bool = False
 ) -> None:
-    target = _target_url(runner_args)
+    target, url_rejected = _target_url(runner_args)
     # Las credenciales solo se autocompletan en el origen del target configurado por NOSOTROS
     # (LIVE_TARGET_URL), nunca en el que venga en la petición: si no, basta pedir una demo de un
     # login falso para que el agente teclee y envíe TARGET_EMAIL/TARGET_PASSWORD ahí.
@@ -182,7 +199,7 @@ async def run_bot(
         api_key=os.environ["ANTHROPIC_API_KEY"],
         settings=AnthropicLLMService.Settings(
             model=os.environ.get("CLAUDE_MODEL", "claude-opus-4-8"),
-            system_instruction=_system_instruction(target),
+            system_instruction=_system_instruction(target, url_rejected),
         ),
     )
 
@@ -265,5 +282,4 @@ if __name__ == "__main__":
 
     import live.frontend  # noqa: F401  registra la página (/ y /live) en el app del runner
 
-    _install_log_redaction()  # antes de arrancar: el runner reconfigura los sinks, no el patcher
     main()

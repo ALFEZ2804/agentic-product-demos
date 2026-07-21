@@ -40,19 +40,26 @@ para alinear con lo que la oferta nombra explícitamente.
     menos `PORT`, que lo inyecta la plataforma. `auth_state.json` viaja como `AUTH_STATE_B64`.
 
 Hardening ya hecho (todo salió de una revisión en frío que encontró los tres agujeros):
-- **Código de acceso por ALLOWLIST** (`DEMO_ACCESS_CODE`, cabecera `X-Demo-Code` o `?code=`).
+- **Código de acceso por ALLOWLIST** (`DEMO_ACCESS_CODE`, **solo** cabecera `X-Demo-Code`; se
+  quitó `?code=` porque uvicorn escribe la query entera en su access log).
   Solo son públicas `PUBLIC_PATHS` (`/`, `/live`, `/config`, `/favicon.ico`); el resto exige código. Es un
   middleware **ASGI puro**, no `BaseHTTPMiddleware`: ese solo ve scopes `http` y dejaría los
   websockets del runner sin proteger. Ojo al tocarlo: filtrar por "las rutas que sé que cuestan
   dinero" ya dejó `/api/offer` abierto una vez, y ese endpoint arranca el bot entero.
   Sin la variable el servidor arranca ABIERTO y lo avisa por log.
-- **URLs filtradas en `live/safety.py`**, aplicado en `LiveBrowser.open()` — o sea en TODAS las
-  aperturas, incluida `open_url` del LLM. Filtrar solo la entrada de `/start` no servía: basta
-  pedirle por voz que abra otra cosa. Cuidado con las formas no canónicas de IPv4
-  (`2130706433`, `0177.0.0.1`, `127.1`): el navegador las resuelve y `ip_address()` no.
-- **Auto-login anclado al origen** (`LiveBrowser.login_origin`, derivado de `LIVE_TARGET_URL`).
-  Antes se rellenaba y enviaba `TARGET_EMAIL`/`TARGET_PASSWORD` en CUALQUIER página con un campo
-  de contraseña: pedir una demo de un login falso bastaba para robarlas.
+- **Guard de RED en el navegador** (`LiveBrowser._guard_request`, un `context.route("**/*")`
+  que aplica `is_safe_target` de `live/safety.py`). Es la barrera buena: por ahí pasa TODA
+  petición —`open_url`, `navigate`, un `<a>` clicado, una redirección— y ve la URL ya
+  normalizada por Chromium, así que atrapa disfraces (`2130706433`, `127。0。0。1`,
+  `spam.localhost`) sin tener que conocerlos. **Lección: filtrar en las funciones de entrada no
+  funciona.** Se intentó dos veces y las dos se coló otra puerta (`/api/offer` junto a `/start`,
+  `navigate` junto a `open`). Si añades un camino nuevo al navegador, no hace falta acordarse
+  de filtrarlo: ya pasa por aquí.
+- **Auto-login anclado al origen y FAIL-CLOSED** (`LiveBrowser.login_origin`, de
+  `LIVE_TARGET_URL`). Sin esa variable no se autocompleta NUNCA — antes la comprobación entera
+  se saltaba cuando estaba vacía, que es una configuración documentada como válida. El origen se
+  revalida justo antes de teclear y otra vez antes de enviar: hay ~1,5s de hueco resolviendo el
+  campo, y una página que redirija en esa ventana se llevaba las credenciales (demostrado 4/4).
 - **Secretos tachados en los logs** (`_install_log_redaction` en `bot.py`): el SDK de Deepgram
   vuelca sus cabeceras —con la API key— en cada reconexión.
 
@@ -96,8 +103,8 @@ Claves en `.env` (ver `.env.example`): `ANTHROPIC_API_KEY`, `DEEPGRAM_KEY`,
 - `tools.py` — herramientas del LLM (`open_url`, `navigate`, `click`, `type_text`,
   `read_current_view`, `whats_learned`) que conducen el navegador y devuelven lo que se ve.
 - `knowledge.py` — `KnowledgeState`: conocimiento que CRECE durante la llamada.
-- `safety.py` — `is_safe_target`: qué URLs puede abrir el agente. La aplica `browser.open()`,
-  así que cubre TODAS las aperturas (incluida `open_url`, que dispara el LLM).
+- `safety.py` — `is_safe_target`: filtro best-effort de URLs. Se aplica como guard de red
+  (`context.route` en `browser.py`). No es hermético (ver "Hardening" y CRITICA.md).
 - `video.py` — `BrowserVideoTrack`: publica la pantalla del navegador como cámara del bot (Daily).
 - `frontend.py` + `static/live.html` — la web del producto (`/`): caja de URL → crea la sala
   Daily (`/start`) y embebe la videollamada.

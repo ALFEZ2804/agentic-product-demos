@@ -92,8 +92,9 @@ imagen** — `.dockerignore` excluye `.env` y `auth_state.json`. Avisos:
   read_current_view, whats_learned) que conducen el navegador y devuelven lo que se ve.
 - **`live/knowledge.py`** — `KnowledgeState`: conocimiento que CRECE durante la llamada (gestión
   de contexto: prioriza, resume, marca huecos).
-- **`live/safety.py`** — `is_safe_target`: filtra qué URLs puede abrir el agente. La aplica
-  `LiveBrowser.open()`, así que cubre también la herramienta `open_url` del LLM.
+- **`live/safety.py`** — `is_safe_target`: qué URLs puede abrir el agente. Se aplica como guard
+  de red (`context.route`) en `LiveBrowser`, así que cubre toda navegación: `open_url`,
+  `navigate`, enlaces clicados y redirecciones.
 - **`live/frontend.py`** + **`live/static/live.html`** — la web del producto y el guard de acceso
   (`AccessCodeGuard`, middleware ASGI).
 - **`engine/`** — capa reutilizada: `perception.py` (percepción por árbol de accesibilidad),

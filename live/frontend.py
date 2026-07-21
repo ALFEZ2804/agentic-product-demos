@@ -9,7 +9,6 @@
 import os
 import secrets
 from pathlib import Path
-from urllib.parse import parse_qs
 
 from fastapi.responses import HTMLResponse, JSONResponse
 from loguru import logger
@@ -63,13 +62,14 @@ class AccessCodeGuard:
     def _allowed(self, scope: Scope) -> bool:
         if scope.get("path", "") in PUBLIC_PATHS:
             return True
+        # SOLO por cabecera. Se probó aceptar `?code=` (los websockets del navegador no pueden
+        # mandar cabeceras propias), pero uvicorn escribe la query entera en su access log y el
+        # código acababa en claro en el recolector de logs. Esta web usa Daily, no los websockets
+        # del runner, así que no se pierde nada: quedan cerrados, que es lo que queremos.
         for name, value in scope.get("headers", []):
             if name == b"x-demo-code":
                 return secrets.compare_digest(value, self.code)
-        # Los websockets del navegador no pueden llevar cabeceras propias: se acepta ?code=.
-        params = parse_qs(scope.get("query_string", b"").decode("latin-1"))
-        sent = params.get("code", [""])[0]
-        return secrets.compare_digest(sent.encode("utf-8"), self.code)
+        return False
 
 
 if ACCESS_CODE:
