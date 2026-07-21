@@ -10,9 +10,9 @@ pipecat-ai-prebuilt         # UI cliente de voz que sirve el runner en /client
 playwright==1.61.0      # navegador (accesibilidad + acciones). Tras instalar: python -m playwright install chromium
                         # Pinneado: el Dockerfile usa la imagen mcr…/playwright:v1.61.0-noble y
                         # Playwright exige que sus binarios casen con la versión del paquete.
-beautifulsoup4          # (batch) limpieza de DOM
 anthropic               # SDK de Claude (planner del batch: structured outputs)
-httpx
+elevenlabs              # SDK de voz que usa voice/tts.py (el batch). El extra [elevenlabs] de
+                        # pipecat NO lo arrastra: sin esta línea, web/app.py falla al importar.
 
 # ── Interfaz web batch ──
 fastapi                 # servidor + WebSocket
