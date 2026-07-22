@@ -32,7 +32,8 @@ cp .env.example .env    # rellena ANTHROPIC_API_KEY, DEEPGRAM_KEY, ELEVENLABS_AP
 ```
 
 Variables de entorno: ver `.env.example`. La clave de Deepgram puede ser `DEEPGRAM_KEY` o
-`DEEPGRAM_API_KEY`. `LIVE_TARGET_URL` (opcional) hace que el agente abra esa URL nada más empezar.
+`DEEPGRAM_API_KEY`. `LIVE_TARGET_URL` (opcional) es la URL **por defecto**: se usa cuando la
+landing no manda otra, y el agente decide en qué momento de la conversación abrirla.
 
 ## Ejecutar el agente EN VIVO (principal)
 
@@ -40,20 +41,32 @@ Variables de entorno: ver `.env.example`. La clave de Deepgram puede ser `DEEPGR
 .venv/bin/python -m live.bot --port 3000
 ```
 
-Abre **http://localhost:3000** y pulsa **Iniciar demo**. Se crea una sala de vídeo real (Daily)
-embebida en la página; entras, permites el micrófono, y el agente entra como participante,
-saluda, abre la web y te la enseña **mostrándola como su cámara** mientras la narra. Puedes
-interrumpirle y pedirle que navegue a una sección o que busque algo, y lo hará en el navegador real.
+Abre **http://localhost:3000**, pega la URL y pulsa **Start the call**. Se crea una sala de vídeo
+real (Daily) embebida en la página; entras, permites el micrófono, y el agente entra como
+participante, saluda, abre la web y te la enseña **mostrándola como su cámara** mientras la narra.
+Puedes interrumpirle y pedirle que navegue a una sección o que busque algo, y lo hará en el
+navegador real.
+
+La landing tiene un **briefing opcional** (plegado bajo "Brief the agent"): seis campos —quién es
+el agente, a quién presenta, objetivo, tono, qué recalcar y vocabulario— que se inyectan en su
+system prompt al arrancar la llamada. Vienen rellenos con un brief de ventas genérico y se pueden
+editar o vaciar; orientan el ángulo y el tono, pero no anulan las reglas de honestidad ni de
+seguridad.
 
 Requiere `DAILY_API_KEY` en el `.env` (cuenta gratuita en daily.co) para crear la sala. El
-transporte SmallWebRTC sigue disponible como alternativa sin cuenta (misma lógica, sin sala).
+transporte SmallWebRTC queda como alternativa sin cuenta externa, pero **solo con audio**: sin
+sala Daily no se publica la pantalla como vídeo, así que tampoco actúa la sincronización
+voz/pantalla.
 
-- **Target real de la prueba** (`https://metric-master-suite505.apps.rebolt.ai/`): está tras login
-  Google/Convex. El navegador arranca logueado si existe un `auth_state.json` (formato
-  `storage_state` de Playwright) en la raíz del repo. Ese fichero **no** se versiona y lo genera
-  el usuario exportando su sesión con `save_auth.py` (tampoco versionado: abre un navegador,
-  te logueas a mano y vuelca el estado). Se elige con `LIVE_TARGET_URL`; sin login,
-  usa una URL pública (p. ej. `rebolt.ai`).
+- **Target real de la prueba** (`https://metric-master-suite505.apps.rebolt.ai/`): está tras un
+  login de **email y contraseña**. Crea la cuenta a mano en la web y pon las credenciales en
+  `TARGET_EMAIL`/`TARGET_PASSWORD` junto con `LIVE_TARGET_URL`: el login lo hace la fontanería
+  antes de que el agente perciba nada, así que las credenciales no llegan nunca al modelo ni a la
+  voz. Solo se autocompletan en el origen de `LIVE_TARGET_URL`, y se revalida el origen justo antes
+  de teclear y otra vez antes de enviar.
+- Como alternativa, el navegador arranca logueado si existe un `auth_state.json` (formato
+  `storage_state` de Playwright) en la raíz, o `AUTH_STATE_B64` en el entorno. Esa vía es para
+  logins que no son email+password; ojo con que la sesión guardada caduca.
 
 ## Ejecutar el generador batch (secundario)
 
@@ -97,16 +110,32 @@ imagen** — `.dockerignore` excluye `.env` y `auth_state.json`. Avisos:
   `navigate`, enlaces clicados y redirecciones.
 - **`live/frontend.py`** + **`live/static/live.html`** — la web del producto y el guard de acceso
   (`AccessCodeGuard`, middleware ASGI).
-- **`engine/`** — capa reutilizada: `perception.py` (percepción por árbol de accesibilidad),
-  `executor.py`/`cursor.py` (acciones de navegador), `planner.py` (guion del batch).
+- **`live/speech_gate.py`** — retiene el cambio de pantalla hasta que el agente termina de hablar,
+  para que el visual no se adelante a la voz.
+- **`live/video.py`** — publica la pantalla del navegador como cámara del bot.
+- **`engine/`** — capa reutilizada por el agente en vivo y por el batch: `perception.py` (lee la
+  vista: árbol de accesibilidad limpiado + tabla y campos extraídos como datos),
+  `explorer.py` (descubre la navegación), `executor.py`/`cursor.py` (acciones de navegador con
+  cursor visible), `planner.py` (guion del batch).
 - **`web/app.py`** — servidor del batch (FastAPI + WebSocket + screencast CDP).
 
 ## Calidad
 
 ```bash
-.venv/bin/ruff check engine web voice live try_url.py
+.venv/bin/pip install -r requirements-dev.txt     # ruff, mypy, pytest
+.venv/bin/python -m pytest                        # 81 tests, ~13 s, sin red
+.venv/bin/ruff check .
 .venv/bin/mypy --ignore-missing-imports engine web live
 ```
+
+Los tests cubren lo determinista y de fallo silencioso, que aquí es lo que hace que el agente
+narre algo falso: la percepción de la vista (alineación de columnas, qué tabla se lee, filas
+ocultas, distinguir "tabla vacía" de "no pude leerla", modales que tapan la vista), el filtro de
+URLs de `live/safety.py`, las invariantes de lo que se le manda al LLM (una acción sin confirmar
+nunca llega como un hecho), la memoria de la llamada y la mecánica del gate de voz.
+
+No se testea el comportamiento del modelo —si vende bien o si decide moverse en el momento
+correcto—: eso necesita *evals* contra el LLM real, y queda fuera del alcance de esta entrega.
 
 ## Notas
 

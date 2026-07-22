@@ -62,6 +62,11 @@ Hardening ya hecho (todo salió de una revisión en frío que encontró los tres
   campo, y una página que redirija en esa ventana se llevaba las credenciales (demostrado 4/4).
 - **Secretos tachados en los logs** (`_install_log_redaction` en `bot.py`): el SDK de Deepgram
   vuelca sus cabeceras —con la API key— en cada reconexión.
+- **Briefing del host acotado** (`_briefing` en `bot.py`): los seis campos de la landing entran en
+  el system prompt, así que son texto de fuera. Se acotan por campo y en total, se descartan las
+  claves que no estén en el contrato, y se inyectan DESPUÉS de las reglas con un preámbulo que
+  dice que no las anulan. El riesgo realista no es un atacante externo sino el propio host
+  pidiéndole al agente que afirme algo falso al cliente.
 
 Pendiente de implementar:
 - **Concurrencia/multiusuario:** un `LiveBrowser` por sesión; falta un pool con límite de
@@ -89,9 +94,13 @@ Claves en `.env` (ver `.env.example`): `ANTHROPIC_API_KEY`, `DEEPGRAM_KEY`,
 
 ## Mapa de archivos
 
-**`engine/`** — motor batch (explorar → planificar → ejecutar):
+**`engine/`** — capa compartida por el batch y por el agente en vivo (`live/browser.py` importa
+`cursor`, `executor`, `explorer` y `perception`):
 - `explorer.py` — descubre la navegación y serializa el DOM a una vista compacta. Genérico.
-- `perception.py` — lectura de la página (accesibilidad + DOM).
+- `perception.py` — lee la vista: árbol de accesibilidad ya limpiado (sin `/url:` y con el
+  subárbol de las tablas colapsado) + tabla y campos de formulario extraídos como DATOS
+  (`columns`, `rows`, `row_count`, `rows_unreadable`). El orden de `to_prompt()` es deliberado:
+  los datos duros van antes del árbol porque quien llama recorta por longitud.
 - `planner.py` — Claude: vistas serializadas → mapa de la app + guion accionable.
 - `executor.py` — ejecuta el guion con Playwright.
 - `cursor.py` — cursor human-like (capa "wow", opcional).
@@ -106,11 +115,11 @@ Claves en `.env` (ver `.env.example`): `ANTHROPIC_API_KEY`, `DEEPGRAM_KEY`,
 - `safety.py` — `is_safe_target`: filtro best-effort de URLs. Se aplica como guard de red
   (`context.route` en `browser.py`). No es hermético (ver "Hardening ya hecho" arriba).
 - `video.py` — `BrowserVideoTrack`: publica la pantalla del navegador como cámara del bot (Daily).
-- `speech_gate.py` — `SpeechGate`: procesador que observa cuándo el bot habla; los tools esperan
-  a que termine la frase antes de mover la página, para que el visual no se adelante a la voz.
-  Solo con vídeo. No es preconocimiento ni barra de carga: la espera va llena por el anuncio.
-- `frontend.py` + `static/live.html` — la web del producto (`/`): caja de URL → crea la sala
-  Daily (`/start`) y embebe la videollamada.
+- `speech_gate.py` — `SpeechGate`: observa cuándo habla el bot; los tools esperan a que termine el
+  TURNO (no la frase: el TTS marca fin por segmento) antes de mover la página. Solo con vídeo. No
+  es preconocimiento ni barra de carga: la espera va llena por el anuncio.
+- `frontend.py` + `static/live.html` — la web del producto (`/`): caja de URL + briefing opcional
+  de seis campos → crea la sala Daily (`/start`) y embebe la videollamada.
 
 **`voice/tts.py`** · **`web/app.py`** (FastAPI + WebSocket) · **`web/static/`** (front).
 
@@ -172,12 +181,15 @@ Aplica la skill **`python-clean-async`**. Lo que más muerde aquí:
   (Este fichero afirmó durante semanas que eran borrables; lo cazó una revisión de coherencia.)
 - `ruff.toml` ignora `E501` en los ficheros con JS embebido y prompts largos
   (`perception.py`, `explorer.py`, `planner.py`, `live/tools.py`). Es deliberado.
-- **No hay tests todavía.** Si añades alguno: lógica pura con pytest, y Playwright contra
-  un fixture HTML estático para que sea determinista y offline.
+- **Los tests van en `tests/`** (`pytest`, config en `pytest.ini`, herramientas en
+  `requirements-dev.txt`). Criterio: se testea lo determinista y de fallo SILENCIOSO, porque aquí
+  un fallo de percepción no revienta, sale por la voz como una afirmación falsa. Playwright contra
+  HTML servido con `set_content`: determinista y sin red. El comportamiento del modelo no se
+  testea con pytest — eso son evals y están fuera de alcance.
 
 ## Estado y plan
 
-Fases del port (`PORTING.md` tiene el detalle):
+Fases (el port desde la versión Node terminó; `PORTING.md` se borró al quedarse obsoleto):
 1. **Voz** — agente pipecat mínimo (entra, habla, barge-in). ✅
 2. **Cerebro** — herramientas que conducen el navegador: dada una URL sabe hablar del producto. ✅
 3. **Aprendizaje en vivo** — el LLM abre/navega la web bajo demanda y el contexto crece. ✅
