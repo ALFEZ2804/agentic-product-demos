@@ -57,7 +57,11 @@ async def _resolve_field(page, target):
 
 # Traduce UNA acción del guion a Playwright. Si no encuentra su objetivo, LANZA un error
 # claro (para que el paso salga ✗ con el motivo, en vez de tragárselo en silencio).
-async def _apply_action(page, step, origin, state):
+#
+# DEVUELVE si la vista cambió tras la acción: True/False/None (no se pudo determinar). El
+# llamador lo necesita para no afirmar al LLM que una acción surtió efecto cuando lo que va a
+# leer es todavía la pantalla anterior.
+async def _apply_action(page, step, origin, state) -> bool | None:
     action_type = step.get("action_type")
     target = step.get("target") or ""
     value = step.get("value") or ""
@@ -69,20 +73,23 @@ async def _apply_action(page, step, origin, state):
             await human_click(page, loc, state)  # clic robusto (visible + plan B por JS)
             # Adaptativo en vez de esperar 1200 ms fijos: vuelve en cuanto el contenido cambia
             # (más un pequeño margen), así una SPA rápida no arrastra ese segundo largo de latencia.
-            await wait_for_content_change(page, before, timeout=1200)
+            changed = await wait_for_content_change(page, before, timeout=1200)
             await place_cursor(page, state)
-        elif target.startswith("/") or target.startswith("http"):
+            return changed
+        if target.startswith("/") or target.startswith("http"):
             dest = target if target.startswith("http") else origin + target
             before = await content_text(page)
             await page.goto(dest, wait_until="domcontentloaded", timeout=60000)
-            await wait_for_content_change(page, before, timeout=1200)
+            changed = await wait_for_content_change(page, before, timeout=1200)
             await place_cursor(page, state)
-        else:
-            raise ValueError(f"couldn't find the menu item {target!r}")
-        return
+            return changed
+        raise ValueError(f"couldn't find the menu item {target!r}")
 
+    # Sin objetivo no se ha hecho NADA: devolver None en silencio hacía que la tool contestara
+    # "Clicked ''. Now: <la pantalla de siempre>" y el agente narrara una transición que nunca
+    # ocurrió. El LLM produce esto al intentar clicar un icono sin texto.
     if not target:
-        return
+        raise ValueError(f"no target given for the {action_type!r} action")
 
     if action_type == "type":
         field = await _resolve_field(page, target)
@@ -91,8 +98,14 @@ async def _apply_action(page, step, origin, state):
         await glide_to(page, field, state)
         await field.click(timeout=4000)
         await field.fill("")
+        before = await content_text(page)
         await field.press_sequentially(str(value), delay=45)  # teclea visible
-    elif action_type == "select":
+        # Teclear en un buscador filtra la vista, y con un margen fijo se leía la tabla SIN
+        # filtrar. Antes eso daba un árbol de accesibilidad vago; ahora daría filas concretas
+        # que el agente lee como hechos, así que la lectura obsoleta duele más que antes.
+        # Tope corto: si el campo no filtra nada, esto se agota y no pasa nada.
+        return await wait_for_content_change(page, before, timeout=1500)
+    if action_type == "select":
         field = await _resolve_field(page, target)
         if field is None:
             raise ValueError(f"couldn't find the field {target!r}")
@@ -100,11 +113,22 @@ async def _apply_action(page, step, origin, state):
             await field.select_option(value=str(value))
         except Exception:
             await field.select_option(label=str(value))
-    elif action_type == "click":
+        return None
+    if action_type == "click":
         loc = await resolve_or_reveal(page, target, state)
         if not loc:
             raise ValueError(f"couldn't find the button {target!r}")
+        # Esperar a que la vista responda al clic, igual que hace `navigate`. Sin esto se leía la
+        # pantalla ANTERIOR y la tool informaba de éxito con datos viejos: medido en Mautic, el
+        # clic en "New" tardaba 1,15 s en pintar el formulario y se leía a los 150 ms, así que el
+        # agente decía no ver la pantalla que ya se estaba abriendo. El tope es mayor que en
+        # `navigate` porque un clic dispara vistas pesadas (formularios, editores). Un clic que no
+        # cambia nada (desplegar un menú) lo agota y devuelve False: por eso el resultado SE
+        # PROPAGA hasta la tool, para poder avisar al LLM en vez de afirmar un cambio que no hubo.
+        before = await content_text(page)
         await human_click(page, loc, state)
+        return await wait_for_content_change(page, before, timeout=2500)
+    return None
 
 
 # Ejecuta el guion sobre un navegador YA abierto. Por cada paso: emite la narración,

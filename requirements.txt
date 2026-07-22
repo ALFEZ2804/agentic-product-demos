@@ -2,7 +2,12 @@
 # Stack de la prueba de Karumi: STT Deepgram, LLM Anthropic, TTS ElevenLabs, VAD Silero
 # (barge-in) y transporte SmallWebRTC (embebido en el navegador, sin cuenta externa).
 # Pinneado: la API de pipecat se mueve entre versiones.
-pipecat-ai[webrtc,daily,deepgram,anthropic,elevenlabs,silero]==1.5.0
+pipecat-ai[webrtc,daily,deepgram,anthropic,elevenlabs,silero,runner]==1.5.0
+                        # `runner` NO es opcional: el entrypoint (`live/bot.py`, `live/frontend.py`)
+                        # importa `pipecat.runner.*`. Sin el extra, sus dependencias (fastapi,
+                        # uvicorn, python-dotenv, prebuilt) se instalaban sueltas y sin cota, así
+                        # que un fastapi 1.0 entraría sin quejarse mientras pipecat exige <1:
+                        # build verde y contenedor roto al importar.
 pipecat-ai-prebuilt         # UI cliente de voz que sirve el runner en /client
 # Opcional (solo para `pipecat init`/scaffolding): pip install "pipecat-ai[cli]"
 
@@ -13,6 +18,10 @@ playwright==1.61.0      # navegador (accesibilidad + acciones). Tras instalar: p
 pillow                  # live/video.py convierte el screenshot a frame RGB para la cámara del bot.
                         # Hoy llega por transitiva, pero es un import DIRECTO: sin declararlo, un
                         # cambio aguas arriba mata el deploy al importar.
+loguru                  # mismo caso: import directo en live/{bot,frontend,video}.py. Llega con
+                        # pipecat, pero el día que pipecat cambie de logger, el deploy revienta.
+starlette               # mismo caso: live/frontend.py importa sus tipos ASGI para el middleware
+                        # del código de acceso. Llega con fastapi.
 anthropic               # SDK de Claude (planner del batch: structured outputs)
 elevenlabs              # SDK de voz que usa voice/tts.py (el batch). El extra [elevenlabs] de
                         # pipecat NO lo arrastra: sin esta línea, web/app.py falla al importar.

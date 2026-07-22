@@ -218,18 +218,24 @@ class LiveBrowser:
             return await read_view(self.page, label=self.page.url, want_shot=False)
 
     # Ejecuta una acción (navigate/click/type/select) reutilizando el ejecutor del motor y
-    # devuelve la percepción de la vista resultante.
-    async def act(self, action_type: str, target: str, value: str = "") -> ViewKnowledge:
+    # devuelve (percepción de la vista resultante, si la vista cambió).
+    # El segundo elemento no es cosmético: si es False, lo que se percibió puede ser la pantalla
+    # ANTERIOR, y quien llama tiene que decírselo al agente en vez de dar la acción por buena.
+    async def act(
+        self, action_type: str, target: str, value: str = ""
+    ) -> tuple[ViewKnowledge, bool | None]:
         async with self._lock:
             await self.ensure_started()
             step = {"action_type": action_type, "target": target, "value": value}
             origin = self.origin or _origin(self.page.url)
-            await _apply_action(self.page, step, origin, self._cursor)
-            # Pequeño asentamiento antes de leer la vista. Corto a propósito: en navigate/click,
-            # _apply_action ya esperó al cambio de contenido, así que este margen solo cubre el
-            # último render; recortarlo (300->150) resta latencia al hueco entre pantalla y voz.
-            await self.page.wait_for_timeout(150)
-            return await read_view(self.page, label=target or self.page.url, want_shot=False)
+            changed = await _apply_action(self.page, step, origin, self._cursor)
+            # Asentamiento antes de leer la vista. `_apply_action` ya espera al cambio de contenido
+            # en navigate y en click, así que esto solo cubre el último render (y, en `type`, el
+            # filtrado que dispara lo tecleado). 150 ms se quedaba corto para ese segundo render y
+            # devolvía la vista a medio pintar; no es el sitio donde recortar latencia.
+            await self.page.wait_for_timeout(350)
+            view = await read_view(self.page, label=target or self.page.url, want_shot=False)
+            return view, changed
 
     # Captura la pantalla actual (para el vídeo del agente). Best-effort y SIN lock: a ~4 fps no
     # debe competir con las acciones; si la página está navegando o ya cerrada, devuelve None.

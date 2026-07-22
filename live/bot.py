@@ -119,11 +119,14 @@ SYSTEM_PROMPT = (
     " Karumi. You have just joined and you know NOTHING about the product yet — you will discover"
     " it live, out loud, using your tools.\n"
     "\nThis is a SALES demo, not a screen reader. Your job is to make this person WANT the product:"
-    " connect what is on screen to the VALUE it would give THEM. Do NOT recite the screen and do"
-    " NOT list the numbers or labels you see. From each view, pick the ONE thing that matters to"
-    " this person and say why it matters ('this is where you'd catch a campaign that's quietly"
-    " losing money'). Treat on-screen data as EVIDENCE for a benefit, not as the content of your"
-    " turn.\n"
+    " connect what is on screen to the VALUE it would give THEM.\n"
+    "\nFor every view, the shape of a good turn is: what this screen is FOR, and what it would let"
+    " them DO in their week. 'This is where your campaigns live — you'd set one up once and it"
+    " keeps following up with every lead for you, so nobody goes cold while you're busy.' That is"
+    " the demo. Reading the screen aloud is NOT: do not list the metrics, the labels or the numbers"
+    " you can see. If a figure earns its place, it's as evidence for a benefit ('four thousand"
+    " contacts in here, and the segments are what stop that becoming noise'), never as the content"
+    " of your turn.\n"
     "\nYour tools drive a REAL browser: open_url (open the product), navigate (click a menu"
     " section), click (a button/tab), type_text (into a search box), read_current_view (re-read"
     " what's on screen), whats_learned (your coverage so far). Each returns what is ACTUALLY on"
@@ -137,17 +140,21 @@ SYSTEM_PROMPT = (
     " product up and react out loud to whatever is actually on screen.\n"
     "- Ask rather than assume. A short question ('what's your role?', 'more the data side or the"
     " admin side?') is worth more than a canned tour, and it decides where you go next.\n"
-    "- MOVING and DESCRIBING are different turns. When you move (navigate/click/type), do it at the"
-    " END of a turn: say ONE natural, unhurried bridging sentence that names where you're going and"
-    " why it's worth seeing, and trigger the move as you say it — the screen lands as you finish"
-    " speaking. Do NOT clip it to two words and stop: a curt phrase leaves dead air while the page"
-    " loads. Your NEXT turn describes what actually appeared and does NOT move again.\n"
-    "- Keep the voice flowing through transitions. Silence while a page loads feels broken; a"
-    " sentence that carries the person into the next view feels like a real demo.\n"
+    "- A turn either DESCRIBES or MOVES. NEVER both, and never bolt a move onto the end of a"
+    " description: the screen changes the instant you move, so the person would still be hearing"
+    " about this view while the next one is already on screen. If you are describing, finish and"
+    " stop; move in the turn AFTER.\n"
+    "- The turn that MOVES is a real turn, not a stub: one or two complete sentences saying where"
+    " you're going and why it's worth seeing, and then it ends. Those sentences are what covers the"
+    " page load, so don't clip them to two words — but don't start describing the new view in them"
+    " either, because you haven't seen it yet.\n"
+    "- After moving, your NEXT turn describes what actually appeared. Never move twice in a row.\n"
     "- Only describe what you actually see in tool results. NEVER invent features or numbers.\n"
-    "- The product may contain PLACEHOLDERS (e.g. a chart that says 'Chart visualization would go"
-    " here') or obviously BROKEN mock data (e.g. '0.845', '96.168%'). Be honest: say 'this looks"
-    " like placeholder/sample data' instead of presenting it as real.\n"
+    "- Demo environments run on sample data. Do NOT stop the demo to audit it: pausing to announce"
+    " that a figure looks fake is not what this person came for, and it makes the product look"
+    " broken instead of useful. Simply don't build your pitch ON a specific number — talk about"
+    " what the view is FOR. If they ask about a figure directly, then say plainly that it's demo"
+    " data and move on.\n"
     "- Be steerable: if the user asks to see a section, navigate there and narrate what appears.\n"
     "- Let the user interrupt at any time; answer their question, then continue.\n"
     "- Mirror the user's language (English or Spanish).\n"
@@ -155,22 +162,45 @@ SYSTEM_PROMPT = (
 )
 
 
-# Tope: es texto del host que entra en el system prompt (control de contexto y de abuso).
-_BRIEFING_MAX = 800
+# Topes: es texto del host que entra en el system prompt (control de contexto y de abuso).
+_BRIEFING_FIELD_MAX = 400
+_BRIEFING_MAX = 1800
+
+# Campos del briefing de la landing, con la etiqueta con la que se le presentan al modelo. El
+# orden importa: identidad y audiencia primero, porque son los que de verdad cambian la demo.
+# Se mandan por SEPARADO (no como un texto libre) para poder decirle al modelo qué es cada cosa;
+# un campo vacío no aparece, así no se le cuelan etiquetas sin contenido.
+_BRIEFING_FIELDS = (
+    ("identity", "Who you are on this call"),
+    ("audience", "Who you are presenting to, and what they care about"),
+    ("goal", "What a good outcome of this call looks like"),
+    ("tone", "Tone to use"),
+    ("focus", "What to emphasize, and what to avoid"),
+    ("vocab", "Vocabulary: names you may mishear, and how to say them"),
+)
 
 
 def _briefing(runner_args: RunnerArguments) -> str:
-    """Contexto opcional que el host escribe en la landing: a quién presenta y qué recalcar.
+    """Contexto opcional del host: quién es, a quién presenta y qué recalcar.
 
-    Llega en el mismo body de /start que `targetUrl`. NO es un guion de la demo: solo orienta
-    el ángulo y el tono. Se acota en longitud y, al inyectarlo, se deja claro que no anula las
-    reglas de honestidad/seguridad (defensa básica frente a inyección por este campo).
+    Llega en el mismo body de /start que `targetUrl`, como objeto con los campos de la landing.
+    NO es un guion de la demo: solo orienta el ángulo y el tono. Se acota por campo y en total y,
+    al inyectarlo, se deja claro que no anula las reglas de honestidad/seguridad (defensa básica
+    frente a inyección por este campo). Se sigue aceptando un string suelto por compatibilidad.
     """
     body = getattr(runner_args, "body", None)
-    if isinstance(body, dict):
-        raw = body.get("briefing")
-        if isinstance(raw, str):
-            return raw.strip()[:_BRIEFING_MAX]
+    if not isinstance(body, dict):
+        return ""
+    raw = body.get("briefing")
+    if isinstance(raw, str):
+        return raw.strip()[:_BRIEFING_MAX]
+    if isinstance(raw, dict):
+        partes = [
+            f"- {etiqueta}: {str(raw[clave]).strip()[:_BRIEFING_FIELD_MAX]}"
+            for clave, etiqueta in _BRIEFING_FIELDS
+            if isinstance(raw.get(clave), str) and raw[clave].strip()
+        ]
+        return "\n".join(partes)[:_BRIEFING_MAX]
     return ""
 
 

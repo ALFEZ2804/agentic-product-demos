@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 class Section:
     label: str  # etiqueta del menú con la que se llegó
     title: str  # título percibido de la vista
-    summary: str  # contenido compacto (árbol de accesibilidad recortado)
+    summary: str  # percepción compacta de la vista (to_prompt: tabla + campos + árbol), recortada
     ok: bool = True  # False si no se pudo capturar (hueco de cobertura, honesto)
 
 
@@ -54,6 +54,22 @@ class KnowledgeState:
     # Resumen COMPACTO para inyectar en el contexto del LLM. Prioriza: qué es la app, qué
     # secciones hay, qué se ha visto ya (con su contenido) y qué queda por descubrir. Se acota
     # para no saturar la ventana de contexto (gestión de contexto = lo que evalúa Toni).
+    # Recorta por LÍNEAS ENTERAS. Con un corte por caracteres, el resumen acababa en cosas como
+    # "  - John Smith | john@exam": una fila de tabla partida se lee como un dato completo y el
+    # agente cita más tarde, de memoria y con aplomo, un correo que no existe. Un árbol de
+    # accesibilidad cortado era basura evidente para el LLM; una fila cortada, no.
+    @staticmethod
+    def _clip(text: str, limit: int) -> str:
+        out: list[str] = []
+        gastado = 0
+        for line in text.split("\n"):
+            if out and gastado + len(line) + 1 > limit:
+                out.append("  […]")
+                break
+            out.append(line)
+            gastado += len(line) + 1
+        return "\n".join(out)
+
     def summary_for_llm(self, *, max_sections: int = 8, per_section: int = 600) -> str:
         if not self.url:
             return "Aún no se ha abierto ninguna URL. No sabes nada del producto todavía."
@@ -61,14 +77,14 @@ class KnowledgeState:
         if self.app_name:
             lines.append(f"Producto (aparente): {self.app_name}")
         if self.landing:
-            lines.append("Landing / primera vista:\n" + self.landing[:per_section])
+            lines.append("Landing / primera vista:\n" + self._clip(self.landing, per_section))
         if self.nav_labels:
             lines.append("Menú detectado: " + " | ".join(self.nav_labels))
         seen = [s for s in self.sections if s.ok]
         if seen:
             lines.append("Secciones ya exploradas:")
             for s in seen[:max_sections]:
-                lines.append(f"- {s.title or s.label}:\n{s.summary[:per_section]}")
+                lines.append(f"- {s.title or s.label}:\n{self._clip(s.summary, per_section)}")
         gaps = [s.label for s in self.sections if not s.ok]
         if gaps:
             lines.append("Sin poder capturar (no inventes su contenido): " + ", ".join(gaps))

@@ -1,13 +1,14 @@
 # Herramientas que el LLM invoca durante la llamada para CONDUCIR el navegador y APRENDER en
-# vivo. Cada tool devuelve la percepción real de la vista (árbol de accesibilidad) como
-# resultado -> el contexto del LLM crece con lo que el agente REALMENTE ve, no con texto
-# pre-escrito. Eso es el "aprende y presenta a la vez" del enunciado, y hace la demo steerable
+# vivo. Cada tool devuelve la percepción real de la vista (tabla en pantalla, campos de
+# formulario y árbol de accesibilidad) como resultado -> el contexto del LLM crece con lo que el
+# agente REALMENTE ve, no con texto pre-escrito. Eso es el "aprende y presenta a la vez" del enunciado, y hace la demo steerable
 # ("enséñame Analytics" -> el agente navega de verdad y narra lo que aparece).
 #
 # Reutilizan `LiveBrowser` (que a su vez reutiliza la percepción/actuación de engine/).
 # TODAS las acciones son SEGURAS/no destructivas: navegar, leer, teclear en buscadores. Nunca
 # se envían formularios ni se borran datos (instancias ajenas/compartidas).
 
+from loguru import logger
 from pipecat.adapters.schemas.direct_function import tool_options
 from pipecat.adapters.schemas.function_schema import FunctionSchema
 from pipecat.services.llm_service import FunctionCallParams
@@ -16,7 +17,13 @@ from .browser import LiveBrowser
 from .knowledge import KnowledgeState
 from .speech_gate import SpeechGate
 
-_MAX = 1200  # recorte del contenido devuelto al LLM (control de contexto)
+# Recorte del contenido devuelto al LLM (control de contexto). Generoso a propósito: el objetivo
+# es que el agente vea la vista ENTERA que hay en pantalla (todas las filas del listado, todos los
+# campos del formulario) y pueda responder sobre cualquier detalle sin volver a mirar. Cabe porque
+# `_denoise` quitó el ruido: una vista de listado de Mautic pasó de 17.917 caracteres a ~4.200 con
+# TODAS sus filas dentro (~1.000 tokens), y el prompt va cacheado. `to_prompt()` ya reparte por
+# bloques (tabla, campos, árbol), así que este número es solo el tope final de seguridad.
+_MAX = 9000
 
 
 def build_tools(
@@ -47,7 +54,7 @@ def build_tools(
             result = (
                 f"Opened {url}. It looks like: {view.title or 'a web app'}.\n"
                 f"Navigation menu: {menu}.\n"
-                f"What's on this first view:\n{view.content[:_MAX]}"
+                f"What's on this first view:\n{view.to_prompt()[:_MAX]}"
             )
             if browser.login_ok is False:
                 # Había un muro de login y NO se pudo pasar: no finjas estar dentro del producto.
@@ -70,14 +77,48 @@ def build_tools(
             result = f"I couldn't read the current view: {e}."
         await params.result_callback(result)
 
+    # Avisos para el LLM cuando la acción NO se confirmó. Van DELANTE del volcado de la pantalla,
+    # no detrás: con _MAX en 9000, un aviso al final queda a 9 KB de la afirmación que corrige y
+    # después de todas las filas concretas que la contradicen, que es el peor orden posible para
+    # que el modelo lo atienda.
+    _STALE = (
+        "WARNING: the view did NOT change after this action, so what follows is probably the"
+        " PREVIOUS screen. Do not present it as the new one: call read_current_view to check, and"
+        " if it still looks the same, say out loud that it's taking a moment to load.\n\n"
+    )
+    # `None` no es éxito: es "no se pudo determinar" (la región no se pudo leer, o la acción ni
+    # siquiera se intentó). Tratarlo como éxito devolvía una afirmación limpia justo en los casos
+    # donde menos se sabe.
+    _UNKNOWN = (
+        "NOTE: I could not confirm whether this action changed the screen. Treat what follows as"
+        " possibly stale: check with read_current_view before describing any detail.\n\n"
+    )
+
+    def _flag(result: str, changed: bool | None) -> str:
+        if changed is True:
+            return result
+        return (_STALE if changed is False else _UNKNOWN) + result
+
     @tool_options(cancel_on_interruption=False, timeout_secs=60)
     async def navigate(params: FunctionCallParams) -> None:
         section = (params.arguments.get("section") or "").strip()
         try:
             await _await_speech()
-            view = await browser.act("navigate", section)
-            state.add_section(section, view.title, view.to_prompt())
-            result = f"Navigated to '{section}'. Now showing ({view.title or '—'}):\n{view.content[:_MAX]}"
+            view, changed = await browser.act("navigate", section)
+            # Archivar SOLO lo confirmado. `_STALE` dura un turno; `KnowledgeState` es la memoria
+            # de toda la llamada: guardar aquí una vista sin confirmar grababa la pantalla anterior
+            # bajo la etiqueta de la sección nueva, con ok=True, y `add_section` deduplica por
+            # etiqueta, así que un navigate posterior que SÍ funcionara ya no la corregía. Diez
+            # minutos después el agente contaba las filas de Contacts como si fueran de Campaigns.
+            if changed is False:
+                state.mark_gap(section, "la vista no cambió al navegar")
+            else:
+                state.add_section(section, view.title, view.to_prompt())
+            result = _flag(
+                f"Navigated to '{section}'. Now showing ({view.title or '—'}):\n"
+                f"{view.to_prompt()[:_MAX]}",
+                changed,
+            )
         except Exception as e:  # noqa: BLE001
             state.mark_gap(section, "no alcanzable")
             result = f"I couldn't open '{section}': {e}. Say so honestly, don't invent its content."
@@ -88,10 +129,18 @@ def build_tools(
         label = (params.arguments.get("label") or "").strip()
         try:
             await _await_speech()
-            view = await browser.act("click", label)
-            result = f"Clicked '{label}'. Now:\n{view.content[:_MAX]}"
-        except Exception as e:  # noqa: BLE001
-            result = f"I couldn't click '{label}': {e}."
+            view, changed = await browser.act("click", label)
+            result = _flag(f"Clicked '{label}'. Now:\n{view.to_prompt()[:_MAX]}", changed)
+        except Exception:
+            # Aquí NO se llama a `mark_gap`: su lista es de SECCIONES del menú, y `click` opera
+            # sobre botones y pestañas. Meterlos ahí hacía que un clic fallido apareciera en
+            # `whats_learned` como sección no capturada —y como no se limpia al reintentar, el
+            # agente anunciaba "Goals no he podido enseñártelo" justo después de enseñarlo.
+            logger.exception("click({}) falló", label)
+            result = (
+                f"I couldn't click '{label}' — the element didn't respond. Say so plainly,"
+                " don't invent what it would have shown, and carry on."
+            )
         await params.result_callback(result)
 
     @tool_options(cancel_on_interruption=False, timeout_secs=60)
@@ -100,10 +149,16 @@ def build_tools(
         value = (params.arguments.get("value") or "").strip()
         try:
             await _await_speech()
-            view = await browser.act("type", field, value)
-            result = f"Typed '{value}' into '{field}'. Now:\n{view.content[:_MAX]}"
-        except Exception as e:  # noqa: BLE001
-            result = f"I couldn't type into '{field}': {e}."
+            view, changed = await browser.act("type", field, value)
+            result = _flag(
+                f"Typed '{value}' into '{field}'. Now:\n{view.to_prompt()[:_MAX]}", changed
+            )
+        except Exception:
+            logger.exception("type_text({}) falló", field)
+            result = (
+                f"I couldn't type into '{field}' — I couldn't find that box. Say so plainly and"
+                " don't describe results that didn't appear."
+            )
         await params.result_callback(result)
 
     async def whats_learned(params: FunctionCallParams) -> None:
@@ -123,8 +178,10 @@ def build_tools(
         ),
         FunctionSchema(
             name="read_current_view",
-            description="Re-read what is currently on screen (accessibility tree of the main "
-            "content). Use to ground your narration in what is actually visible.",
+            description="Re-read what is currently on screen: the table shown (with its columns "
+            "and first rows), the form fields, and the accessibility tree of the main content. "
+            "Use to ground your narration in what is actually visible, and whenever a previous "
+            "action warned you that the view may not have changed yet.",
             properties={},
             required=[],
             handler=read_current_view,
