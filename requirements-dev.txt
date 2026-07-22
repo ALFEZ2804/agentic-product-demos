@@ -1,0 +1,6 @@
+# Herramientas de desarrollo: no van en la imagen del deploy.
+#   .venv/bin/pip install -r requirements-dev.txt
+ruff                    # lint + formato (ruff.toml)
+mypy                    # tipos
+pytest                  # tests
+pytest-asyncio          # los tests de percepción y del gate son async
