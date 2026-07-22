@@ -25,6 +25,12 @@ def _origin(url):
 # esté en pantalla mientras se habla (más natural). Las demás (type/select) se anuncian antes.
 _ACT_FIRST = {"navigate", "click"}
 
+# Cuánto se espera a que la vista responda a una acción. Único para navigate y click: tenerlos
+# distintos hacía que la misma SPA se considerara "cambiada" al clicar y "sin cambiar" al navegar.
+# Teclear usa un tope menor porque solo filtra la vista, no la sustituye.
+_ESPERA_VISTA = 2500
+_ESPERA_FILTRO = 1500
+
 
 # Resuelve un campo (input/textarea/select) por VARIAS vías, no solo por `name`: las SPA de
 # React a menudo no ponen `name` y el campo se identifica por placeholder, aria-label o su
@@ -71,23 +77,23 @@ async def _apply_action(page, step, origin, state) -> bool | None:
         if loc:
             before = await content_text(page)
             await human_click(page, loc, state)  # clic robusto (visible + plan B por JS)
-            # Adaptativo en vez de esperar 1200 ms fijos: vuelve en cuanto el contenido cambia
-            # (más un pequeño margen), así una SPA rápida no arrastra ese segundo largo de latencia.
-            changed = await wait_for_content_change(page, before, timeout=1200)
+            # Mismo tope que `click`: navegar es la acción más frecuente de la demo y con 1200 ms
+            # una SPA normal daba "no cambió" mientras la vista nueva ya estaba en pantalla. Esperar
+            # de más no cuesta: vuelve en cuanto detecta el cambio.
+            changed = await wait_for_content_change(page, before, timeout=_ESPERA_VISTA)
             await place_cursor(page, state)
             return changed
         if target.startswith("/") or target.startswith("http"):
             dest = target if target.startswith("http") else origin + target
             before = await content_text(page)
             await page.goto(dest, wait_until="domcontentloaded", timeout=60000)
-            changed = await wait_for_content_change(page, before, timeout=1200)
+            changed = await wait_for_content_change(page, before, timeout=_ESPERA_VISTA)
             await place_cursor(page, state)
             return changed
         raise ValueError(f"couldn't find the menu item {target!r}")
 
-    # Sin objetivo no se ha hecho NADA: devolver None en silencio hacía que la tool contestara
-    # "Clicked ''. Now: <la pantalla de siempre>" y el agente narrara una transición que nunca
-    # ocurrió. El LLM produce esto al intentar clicar un icono sin texto.
+    # Sin objetivo no se ha hecho nada: devolver None hacía que la tool contestara "Clicked ''.
+    # Now: <la misma pantalla>" y el agente narrara una transición que no ocurrió.
     if not target:
         raise ValueError(f"no target given for the {action_type!r} action")
 
@@ -100,11 +106,9 @@ async def _apply_action(page, step, origin, state) -> bool | None:
         await field.fill("")
         before = await content_text(page)
         await field.press_sequentially(str(value), delay=45)  # teclea visible
-        # Teclear en un buscador filtra la vista, y con un margen fijo se leía la tabla SIN
-        # filtrar. Antes eso daba un árbol de accesibilidad vago; ahora daría filas concretas
-        # que el agente lee como hechos, así que la lectura obsoleta duele más que antes.
-        # Tope corto: si el campo no filtra nada, esto se agota y no pasa nada.
-        return await wait_for_content_change(page, before, timeout=1500)
+        # Teclear en un buscador filtra la vista: sin esperar se leía la tabla sin filtrar y el
+        # agente narraba resultados que no estaban. Tope corto: si el campo no filtra, se agota.
+        return await wait_for_content_change(page, before, timeout=_ESPERA_FILTRO)
     if action_type == "select":
         field = await _resolve_field(page, target)
         if field is None:
@@ -118,16 +122,13 @@ async def _apply_action(page, step, origin, state) -> bool | None:
         loc = await resolve_or_reveal(page, target, state)
         if not loc:
             raise ValueError(f"couldn't find the button {target!r}")
-        # Esperar a que la vista responda al clic, igual que hace `navigate`. Sin esto se leía la
-        # pantalla ANTERIOR y la tool informaba de éxito con datos viejos: medido en Mautic, el
-        # clic en "New" tardaba 1,15 s en pintar el formulario y se leía a los 150 ms, así que el
-        # agente decía no ver la pantalla que ya se estaba abriendo. El tope es mayor que en
-        # `navigate` porque un clic dispara vistas pesadas (formularios, editores). Un clic que no
-        # cambia nada (desplegar un menú) lo agota y devuelve False: por eso el resultado SE
-        # PROPAGA hasta la tool, para poder avisar al LLM en vez de afirmar un cambio que no hubo.
+        # Espera al cambio, igual que `navigate`: sin esto se leía la pantalla anterior y la tool
+        # informaba de éxito. El tope es mayor porque un clic abre vistas pesadas (formularios,
+        # editores). Si no cambia nada —desplegar un menú— se agota y devuelve False, que el
+        # llamador propaga hasta el LLM.
         before = await content_text(page)
         await human_click(page, loc, state)
-        return await wait_for_content_change(page, before, timeout=2500)
+        return await wait_for_content_change(page, before, timeout=_ESPERA_VISTA)
     return None
 
 

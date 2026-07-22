@@ -17,13 +17,19 @@ from .browser import LiveBrowser
 from .knowledge import KnowledgeState
 from .speech_gate import SpeechGate
 
-# Recorte del contenido devuelto al LLM (control de contexto). Generoso a propósito: el objetivo
-# es que el agente vea la vista ENTERA que hay en pantalla (todas las filas del listado, todos los
-# campos del formulario) y pueda responder sobre cualquier detalle sin volver a mirar. Cabe porque
-# `_denoise` quitó el ruido: una vista de listado de Mautic pasó de 17.917 caracteres a ~4.200 con
-# TODAS sus filas dentro (~1.000 tokens), y el prompt va cacheado. `to_prompt()` ya reparte por
-# bloques (tabla, campos, árbol), así que este número es solo el tope final de seguridad.
+# Tope del contenido devuelto al LLM. Generoso a propósito: el agente debe ver la vista entera
+# para responder sobre cualquier detalle sin volver a mirar, y cabe porque `_denoise` quitó el
+# ruido. `to_prompt()` ya reparte por bloques, así que esto es solo la red final.
 _MAX = 9000
+
+
+def _breve(e: Exception) -> str:
+    """Primera línea del error, sin el volcado de locators de Playwright.
+
+    Lo que devuelven las tools acaba en el contexto del modelo y de ahí puede salir por la voz:
+    un timeout de Playwright son treinta líneas de `waiting for locator(...)`.
+    """
+    return str(e).split("\n")[0][:200] or type(e).__name__
 
 
 def build_tools(
@@ -64,7 +70,7 @@ def build_tools(
                     " do NOT describe the login form as if it were the product."
                 )
         except Exception as e:  # noqa: BLE001
-            result = f"I couldn't open {url}: {e}. Tell the user honestly."
+            result = f"I couldn't open {url}: {_breve(e)}. Tell the user honestly."
         await params.result_callback(result)
 
     @tool_options(cancel_on_interruption=False, timeout_secs=20)
@@ -74,21 +80,18 @@ def build_tools(
             state.current = view.title or state.current
             result = f"Current view ({view.title or '—'}):\n{view.to_prompt()[:_MAX]}"
         except Exception as e:  # noqa: BLE001
-            result = f"I couldn't read the current view: {e}."
+            result = f"I couldn't read the current view: {_breve(e)}."
         await params.result_callback(result)
 
-    # Avisos para el LLM cuando la acción NO se confirmó. Van DELANTE del volcado de la pantalla,
-    # no detrás: con _MAX en 9000, un aviso al final queda a 9 KB de la afirmación que corrige y
-    # después de todas las filas concretas que la contradicen, que es el peor orden posible para
-    # que el modelo lo atienda.
+    # Avisos para cuando la acción no se confirmó. Van DELANTE del volcado: al final quedarían a
+    # 9 KB de la afirmación que corrigen, detrás de todo el contenido que la contradice.
     _STALE = (
         "WARNING: the view did NOT change after this action, so what follows is probably the"
         " PREVIOUS screen. Do not present it as the new one: call read_current_view to check, and"
         " if it still looks the same, say out loud that it's taking a moment to load.\n\n"
     )
-    # `None` no es éxito: es "no se pudo determinar" (la región no se pudo leer, o la acción ni
-    # siquiera se intentó). Tratarlo como éxito devolvía una afirmación limpia justo en los casos
-    # donde menos se sabe.
+    # `None` no es éxito: es "no se pudo determinar". Tratarlo como sí devolvía una afirmación
+    # limpia justo en los casos donde menos se sabe.
     _UNKNOWN = (
         "NOTE: I could not confirm whether this action changed the screen. Treat what follows as"
         " possibly stale: check with read_current_view before describing any detail.\n\n"
@@ -105,13 +108,12 @@ def build_tools(
         try:
             await _await_speech()
             view, changed = await browser.act("navigate", section)
-            # Archivar SOLO lo confirmado. `_STALE` dura un turno; `KnowledgeState` es la memoria
-            # de toda la llamada: guardar aquí una vista sin confirmar grababa la pantalla anterior
-            # bajo la etiqueta de la sección nueva, con ok=True, y `add_section` deduplica por
-            # etiqueta, así que un navigate posterior que SÍ funcionara ya no la corregía. Diez
-            # minutos después el agente contaba las filas de Contacts como si fueran de Campaigns.
+            # Solo se archiva lo confirmado: el aviso dura un turno, pero `KnowledgeState` es la
+            # memoria de toda la llamada y `add_section` deduplica, así que una vista equivocada
+            # guardada aquí ya no se corrige después. Tampoco se marca hueco: que la espera se
+            # agote no significa que la sección no exista, y el hueco sí quedaría para siempre.
             if changed is False:
-                state.mark_gap(section, "la vista no cambió al navegar")
+                logger.info("navigate({}) no confirmó cambio de vista; no se archiva", section)
             else:
                 state.add_section(section, view.title, view.to_prompt())
             result = _flag(
@@ -121,7 +123,10 @@ def build_tools(
             )
         except Exception as e:  # noqa: BLE001
             state.mark_gap(section, "no alcanzable")
-            result = f"I couldn't open '{section}': {e}. Say so honestly, don't invent its content."
+            result = (
+                f"I couldn't open '{section}': {_breve(e)}. Say so honestly, don't invent its"
+                " content."
+            )
         await params.result_callback(result)
 
     @tool_options(cancel_on_interruption=False, timeout_secs=60)
@@ -132,10 +137,8 @@ def build_tools(
             view, changed = await browser.act("click", label)
             result = _flag(f"Clicked '{label}'. Now:\n{view.to_prompt()[:_MAX]}", changed)
         except Exception:
-            # Aquí NO se llama a `mark_gap`: su lista es de SECCIONES del menú, y `click` opera
-            # sobre botones y pestañas. Meterlos ahí hacía que un clic fallido apareciera en
-            # `whats_learned` como sección no capturada —y como no se limpia al reintentar, el
-            # agente anunciaba "Goals no he podido enseñártelo" justo después de enseñarlo.
+            # Sin `mark_gap`: esa lista es de secciones del menú, y meter ahí botones hacía que el
+            # agente anunciara "no pude enseñarte Goals" justo después de enseñarlo.
             logger.exception("click({}) falló", label)
             result = (
                 f"I couldn't click '{label}' — the element didn't respond. Say so plainly,"

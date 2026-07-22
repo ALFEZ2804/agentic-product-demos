@@ -166,10 +166,9 @@ SYSTEM_PROMPT = (
 _BRIEFING_FIELD_MAX = 400
 _BRIEFING_MAX = 1800
 
-# Campos del briefing de la landing, con la etiqueta con la que se le presentan al modelo. El
-# orden importa: identidad y audiencia primero, porque son los que de verdad cambian la demo.
-# Se mandan por SEPARADO (no como un texto libre) para poder decirle al modelo qué es cada cosa;
-# un campo vacío no aparece, así no se le cuelan etiquetas sin contenido.
+# Campos del briefing, con la etiqueta con la que se le presentan al modelo. Van por separado y no
+# como texto libre para poder decirle qué es cada cosa; identidad y audiencia primero, que son los
+# que de verdad cambian la demo.
 _BRIEFING_FIELDS = (
     ("identity", "Who you are on this call"),
     ("audience", "Who you are presenting to, and what they care about"),
@@ -267,7 +266,13 @@ async def run_bot(
     stt = DeepgramSTTService(api_key=_deepgram_key())
     tts = ElevenLabsTTSService(
         api_key=os.environ["ELEVENLABS_API_KEY"],
-        settings=ElevenLabsTTSService.Settings(voice=os.environ.get("ELEVENLABS_VOICE_ID")),
+        settings=ElevenLabsTTSService.Settings(
+            voice=os.environ.get("ELEVENLABS_VOICE_ID"),
+            # El modelo NO se estaba pasando en vivo (solo lo leía el batch), así que la llamada
+            # iba con el de por defecto. `flash` es el de menor latencia y aquí eso es justo lo
+            # que se oye: el hueco entre que la pantalla cambia y el agente empieza a narrarla.
+            model=os.environ.get("ELEVENLABS_MODEL", "eleven_flash_v2_5"),
+        ),
     )
     llm = AnthropicLLMService(
         api_key=os.environ["ANTHROPIC_API_KEY"],
@@ -312,13 +317,24 @@ async def run_bot(
         observers=[],
     )
 
+    # En Daily estos eventos son POR PARTICIPANTE ("alias for on_participant_joined"), no por
+    # llamada. Sin contarlos, una segunda persona que entra a mitad de demo reinicia el saludo, y
+    # el primero que se va —o una reconexión— corta la llamada para todos. Se cuenta a mano en vez
+    # de usar `on_first_participant_joined` porque ese evento solo existe en Daily, no en
+    # SmallWebRTC.
+    presentes = 0
+
     @transport.event_handler("on_client_connected")
     async def _on_client_connected(_transport, _client):
-        # time-to-first-word: en cuanto el cliente conecta, arranca la conversación (saludo +,
-        # si hay URL configurada, abrir el producto). Usamos on_client_connected (nivel transporte)
-        # para no depender del handshake RTVI, así funciona con nuestra página propia (/live) y
-        # también con el cliente prebuilt. El navegador se pre-calienta en paralelo.
-        logger.info("cliente conectado -> saludo inicial")
+        # time-to-first-word: en cuanto entra el primero, arranca la conversación. Se usa el evento
+        # del transporte y no el handshake RTVI para que valga con nuestra página y con el cliente
+        # prebuilt. El navegador se pre-calienta en paralelo.
+        nonlocal presentes
+        presentes += 1
+        if presentes > 1:
+            logger.info("entra otro participante ({}); no se reinicia el saludo", presentes)
+            return
+        logger.info("primer participante -> saludo inicial")
         asyncio.create_task(browser.ensure_started())
         await asyncio.sleep(0.4)  # deja asentar el audio del cliente antes de hablar
         context.add_message(
@@ -331,9 +347,14 @@ async def run_bot(
 
     @transport.event_handler("on_client_disconnected")
     async def _on_client_disconnected(_transport, _client):
-        # Cancela el worker (para el pipeline y el bucle de vídeo) ANTES de cerrar el navegador,
-        # que se cierra una sola vez en el finally de run_bot. close() es idempotente igualmente.
-        logger.info("cliente desconectado -> parando")
+        # Solo se para cuando no queda nadie. Cancelar el worker detiene el pipeline y el bucle de
+        # vídeo; el navegador lo cierra el finally de run_bot (close() es idempotente).
+        nonlocal presentes
+        presentes = max(0, presentes - 1)
+        if presentes:
+            logger.info("se va un participante, quedan {}: la demo sigue", presentes)
+            return
+        logger.info("no queda nadie en la sala -> parando")
         await worker.cancel()
 
     runner = WorkerRunner(handle_sigint=False)

@@ -49,15 +49,13 @@ class KnowledgeState:
 
     def coverage(self) -> str:
         ok = [s.label for s in self.sections if s.ok]
-        return f"{len(ok)}/{len(self.nav_labels) or '?'} secciones exploradas"
+        return f"{len(ok)}/{len(self.nav_labels) or '?'} sections explored"
 
     # Resumen COMPACTO para inyectar en el contexto del LLM. Prioriza: qué es la app, qué
     # secciones hay, qué se ha visto ya (con su contenido) y qué queda por descubrir. Se acota
     # para no saturar la ventana de contexto (gestión de contexto = lo que evalúa Toni).
-    # Recorta por LÍNEAS ENTERAS. Con un corte por caracteres, el resumen acababa en cosas como
-    # "  - John Smith | john@exam": una fila de tabla partida se lee como un dato completo y el
-    # agente cita más tarde, de memoria y con aplomo, un correo que no existe. Un árbol de
-    # accesibilidad cortado era basura evidente para el LLM; una fila cortada, no.
+    # Recorta por líneas enteras: una fila partida ("- John Smith | john@exam") se lee como un dato
+    # completo y acaba citada de memoria. Un árbol cortado, en cambio, es basura evidente.
     @staticmethod
     def _clip(text: str, limit: int) -> str:
         out: list[str] = []
@@ -70,26 +68,28 @@ class KnowledgeState:
             gastado += len(line) + 1
         return "\n".join(out)
 
+    # En inglés, por lo mismo que `ViewKnowledge.to_prompt`: es contexto del modelo, no texto
+    # nuestro, y mezclarle idiomas le hace cambiar de idioma con el cliente.
     def summary_for_llm(self, *, max_sections: int = 8, per_section: int = 600) -> str:
         if not self.url:
-            return "Aún no se ha abierto ninguna URL. No sabes nada del producto todavía."
+            return "No URL has been opened yet. You know nothing about the product so far."
         lines = [f"URL: {self.url}"]
         if self.app_name:
-            lines.append(f"Producto (aparente): {self.app_name}")
+            lines.append(f"Product (apparent): {self.app_name}")
         if self.landing:
-            lines.append("Landing / primera vista:\n" + self._clip(self.landing, per_section))
+            lines.append("Landing / first view:\n" + self._clip(self.landing, per_section))
         if self.nav_labels:
-            lines.append("Menú detectado: " + " | ".join(self.nav_labels))
+            lines.append("Menu detected: " + " | ".join(self.nav_labels))
         seen = [s for s in self.sections if s.ok]
         if seen:
-            lines.append("Secciones ya exploradas:")
+            lines.append("Sections already explored:")
             for s in seen[:max_sections]:
                 lines.append(f"- {s.title or s.label}:\n{self._clip(s.summary, per_section)}")
         gaps = [s.label for s in self.sections if not s.ok]
         if gaps:
-            lines.append("Sin poder capturar (no inventes su contenido): " + ", ".join(gaps))
+            lines.append("Could not capture (do NOT invent their content): " + ", ".join(gaps))
         pending = [n for n in self.nav_labels if n not in {s.label for s in self.sections}]
         if pending:
-            lines.append("Aún por descubrir: " + ", ".join(pending))
-        lines.append(f"Cobertura: {self.coverage()}. Vista actual: {self.current or '—'}.")
+            lines.append("Still undiscovered: " + ", ".join(pending))
+        lines.append(f"Coverage: {self.coverage()}. Current view: {self.current or '—'}.")
         return "\n".join(lines)

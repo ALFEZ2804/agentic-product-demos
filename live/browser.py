@@ -217,10 +217,9 @@ class LiveBrowser:
             await self.ensure_started()
             return await read_view(self.page, label=self.page.url, want_shot=False)
 
-    # Ejecuta una acción (navigate/click/type/select) reutilizando el ejecutor del motor y
-    # devuelve (percepción de la vista resultante, si la vista cambió).
-    # El segundo elemento no es cosmético: si es False, lo que se percibió puede ser la pantalla
-    # ANTERIOR, y quien llama tiene que decírselo al agente en vez de dar la acción por buena.
+    # Ejecuta una acción (navigate/click/type/select) y devuelve la percepción resultante junto
+    # con si la vista cambió. Si es False, lo percibido puede ser la pantalla anterior y quien
+    # llama debe avisar al agente en vez de dar la acción por buena.
     async def act(
         self, action_type: str, target: str, value: str = ""
     ) -> tuple[ViewKnowledge, bool | None]:
@@ -229,11 +228,10 @@ class LiveBrowser:
             step = {"action_type": action_type, "target": target, "value": value}
             origin = self.origin or _origin(self.page.url)
             changed = await _apply_action(self.page, step, origin, self._cursor)
-            # Asentamiento antes de leer la vista. `_apply_action` ya espera al cambio de contenido
-            # en navigate y en click, así que esto solo cubre el último render (y, en `type`, el
-            # filtrado que dispara lo tecleado). 150 ms se quedaba corto para ese segundo render y
-            # devolvía la vista a medio pintar; no es el sitio donde recortar latencia.
-            await self.page.wait_for_timeout(350)
+            # `_apply_action` ya esperó al cambio; esto solo cubre el último render. Corto cuando
+            # el cambio está confirmado y más largo cuando no, que es cuando puede faltar pintura.
+            # Es silencio entre la pantalla nueva y la narración, así que no conviene pasarse.
+            await self.page.wait_for_timeout(150 if changed else 350)
             view = await read_view(self.page, label=target or self.page.url, want_shot=False)
             return view, changed
 

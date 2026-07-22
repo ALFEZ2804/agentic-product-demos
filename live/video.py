@@ -40,15 +40,12 @@ class BrowserVideoTrack(FrameProcessor):
             self._task = None
         await self.push_frame(frame, direction)
 
-    # Decodificar el JPEG y reescalarlo es CPU pura de Pillow: medido ~75 ms por fotograma (la
-    # captura llega a 2560x1440 por el device_scale_factor=2 de browser.py). Hacerlo en el event
-    # loop lo dejaba bloqueado ~300 ms de cada segundo a 4 fps, y por ese MISMO loop se alimenta el
-    # audio del TTS hacia el transporte: se oía entrecortado. Pillow libera el GIL en decode y
-    # resize, así que llevarlo a un hilo lo quita de en medio de verdad, no solo de sitio.
+    # Va en un hilo (ver `_stream`): decodificar y reescalar cuesta ~75 ms de CPU por fotograma, y
+    # por el event loop sale el audio del TTS. Pillow libera el GIL, así que el hilo sirve de algo.
+    # LANCZOS porque la captura viene a 2x: bajarla a 720p así es supersampling, y el texto del
+    # dashboard sale nítido en vez de pixelado.
     @staticmethod
     def _to_raw_rgb(jpeg: bytes, size: tuple[int, int]) -> bytes:
-        # LANCZOS: la captura viene a 2x; bajarla a 720p con un buen filtro es supersampling ->
-        # texto nítido, no pixelado.
         img = Image.open(io.BytesIO(jpeg)).convert("RGB")
         return img.resize(size, Image.Resampling.LANCZOS).tobytes()
 
@@ -59,11 +56,8 @@ class BrowserVideoTrack(FrameProcessor):
             started = time.monotonic()
             try:
                 jpeg = await self._browser.screenshot_jpeg()
-                # `screenshot_jpeg` es best-effort y devuelve None en vez de lanzar, así que ESTE
-                # es el modo de fallo normal (página navegando, pestaña cerrada, navegador muerto).
-                # Contarlo solo en el `except` dejaba el aviso cubriendo únicamente el caso raro
-                # —un JPEG corrupto— mientras el frecuente reseteaba el contador y el vídeo se
-                # quedaba congelado para siempre sin una línea de log.
+                # `screenshot_jpeg` devuelve None en vez de lanzar, y ese es el modo de fallo
+                # normal: si no cuenta como fallo, una pantalla congelada nunca se detecta.
                 if not jpeg:
                     raise RuntimeError("captura vacía (página navegando, cerrada o sin responder)")
                 raw = await asyncio.to_thread(self._to_raw_rgb, jpeg, (w, h))
@@ -72,9 +66,8 @@ class BrowserVideoTrack(FrameProcessor):
                     logger.info("el vídeo se recuperó tras {} fotogramas fallidos", fallos)
                 fallos = 0
             except Exception as e:  # noqa: BLE001  la página puede navegar entre medias; se reintenta
-                # Un fallo suelto es normal y no merece ruido, pero uno SOSTENIDO congela el vídeo
-                # en el último fotograma: el cliente ve una pantalla parada mientras el agente narra
-                # que está navegando. Mudo era indistinguible de que todo fuera bien.
+                # Un fallo suelto es normal; uno sostenido deja al cliente mirando una pantalla
+                # congelada mientras el agente narra que está navegando.
                 fallos += 1
                 if fallos == 2 or fallos % 12 == 0:
                     logger.warning(
@@ -82,10 +75,8 @@ class BrowserVideoTrack(FrameProcessor):
                         fallos,
                         e,
                     )
-            # Descontar lo que ha costado el fotograma en vez de dormir el intervalo entero: así el
-            # ritmo real se acerca a los fps pedidos en vez de derivar por debajo. Con un SUELO: si
-            # un fotograma tarda más que el intervalo (captura lenta bajo carga, justo cuando el
-            # audio ya sufre), dormir 0 dispararía la siguiente captura de inmediato y el bucle
-            # competiría con las acciones del agente sobre la misma página.
+            # Se descuenta lo que costó el fotograma para no derivar por debajo de los fps, pero
+            # con suelo: si la captura se pone lenta, dormir 0 haría que el bucle compitiera con
+            # las acciones del agente sobre la misma página.
             gastado = time.monotonic() - started
             await asyncio.sleep(max(self._interval * 0.25, self._interval - gastado))

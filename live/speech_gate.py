@@ -42,25 +42,16 @@ class SpeechGate(FrameProcessor):
 
     # Espera a que el bot termine de decir TODO lo que iba a decir, para mover la página justo
     # después. Parámetros:
-    # `grace`: margen para que arranque el audio del anuncio (llega con latencia tras el tool
-    #   call); si en ese margen el bot no empieza a hablar, es que no hay nada que decir. 1,2 s y
-    #   no 0,6: la tool puede dispararse ANTES de que el TTS emita la primera muestra del turno, y
-    #   con el margen corto el gate daba por hecho que no había nada que esperar y movía la
-    #   pantalla justo antes de que el bot empezara a hablar.
-    # `settle`: el TTS emite un TTSStopped por SEGMENTO, no por turno, así que entre dos frases
-    #   del mismo turno ("Aquí está el dashboard." / "Tiene tres pestañas.") hay un silencio real
-    #   que parece el final. Se exige que el silencio AGUANTE este margen: si el bot rearranca,
-    #   era un hueco entre frases y se sigue esperando. 0,7 s y no 0,35: en un turno largo las
-    #   pausas naturales entre frases se acercan a medio segundo, y con el margen corto el gate
-    #   confundía una pausa con el final del turno y cambiaba de pantalla a media explicación.
-    # `playout`: BotStoppedSpeaking se emite cuando el audio se ENCOLA hacia el transporte, no
-    #   cuando el oyente lo oye; el jitter buffer de WebRTC va por detrás. Este margen evita que
-    #   la página se mueva encima de las últimas palabras.
-    # `timeout`: tope de SEGURIDAD (evitar cuelgue si el estado se quedara pegado), NO un límite
-    #   funcional. Tiene que superar la narración más larga de una vista: el modelo describe la
-    #   vista actual (30-40s con datos) y suelda al final el anuncio+navegación a la siguiente
-    #   ("...y ahora vamos a Goals" + click). El gate debe retener el cambio de pantalla hasta ESE
-    #   anuncio, o la página salta a mitad de la descripción. Con 15s cortaba a mitad (medido).
+    # `grace`: margen para que arranque el audio; si no arranca, es que no hay nada que decir. La
+    #   tool puede dispararse antes de que el TTS emita la primera muestra, y con el margen corto
+    #   la pantalla se movía justo antes de que el bot empezara a hablar.
+    # `settle`: el TTS marca fin por SEGMENTO, no por turno, así que el hueco entre dos frases
+    #   parece el final. Se exige que el silencio aguante este margen; si el bot rearranca, era una
+    #   pausa. Con 0,35 s confundía las pausas largas con el fin del turno.
+    # `playout`: el "dejó de hablar" llega cuando el audio se ENCOLA, no cuando se oye; este margen
+    #   evita mover la página encima de las últimas palabras.
+    # `timeout`: tope de seguridad por si el estado se quedara pegado, no un límite funcional:
+    #   tiene que superar la narración más larga de una vista (con 15 s cortaba a media frase).
     async def wait_until_idle(
         self,
         grace: float = 1.2,
@@ -68,10 +59,8 @@ class SpeechGate(FrameProcessor):
         playout: float = 0.25,
         timeout: float = 50.0,  # noqa: ASYNC109
     ) -> None:
-        # Los cuatro márgenes de este método deciden si la pantalla acompaña a la voz o se le
-        # adelanta, y ya se han ajustado dos veces a ciegas por no poder ver cuál de los caminos
-        # se tomó. Cada salida deja rastro: con `grep "gate:"` sobre una demo se sabe en segundos
-        # si se salió por `grace`, por el tope de seguridad o por fin de turno.
+        # Cada salida deja rastro: un `grep "gate:"` sobre una demo dice por cuál de los tres
+        # caminos se movió la pantalla, que es lo que hace falta para ajustar los márgenes.
         inicio = time.monotonic()
         deadline = inicio + timeout
         if not self._speaking:

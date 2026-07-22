@@ -24,26 +24,19 @@ from urllib.parse import urlparse
 log = logging.getLogger(__name__)
 
 _WS = re.compile(r"\s+")
-# Presupuesto del bloque de filas dentro de `to_prompt()`, aplicado por filas ENTERAS. Da para
-# ~50 filas de listado: la idea es que el agente vea la PÁGINA COMPLETA que hay en pantalla y
-# pueda responder sobre cualquier fila, no una muestra. Cabe porque `_denoise` quitó el ruido que
-# antes dominaba la percepción (medido en Mautic: el árbol pasa de 17.917 a 864 caracteres).
-# Sigue habiendo tope porque una tabla sin paginar puede traer miles de filas.
+# Presupuestos de `to_prompt()`, en caracteres. Holgados a propósito: el agente debe ver la página
+# entera para poder responder por cualquier fila. Las filas se recortan enteras, nunca a medias.
 _TABLE_BUDGET = 4000
-# Recorte del árbol de accesibilidad dentro de `to_prompt()`. Holgado por el mismo motivo: ya
-# limpio, una vista de listado ocupa menos de 1 KB, así que esto casi nunca llega a morder.
 _TREE_BUDGET = 6000
 
 # Roles que consideramos "navegación" (clicables que llevan a otra vista).
 _NAV_ROLES = ("button", "link", "menuitem", "tab")
-# Región de contenido principal: primer candidato que EXISTA y sea visible; si ninguno, body.
-# Los DIÁLOGOS van PRIMEROS a propósito: si hay un modal abierto, el modal ES la pantalla, y
-# suele montarse como hermano de `<main>` (en `<body>`), así que percibir la región de siempre
-# devolvía la vista de detrás y el agente decía no ver el formulario que estaba delante.
+# Región de contenido: primer candidato visible; si ninguno, body. Los diálogos van primeros
+# porque un modal abierto ES la pantalla, y suele colgar de <body>, fuera de <main>.
 _CONTENT_CANDIDATES = (
     "dialog[open]",
     "[role=dialog]",
-    ".modal",  # sin sufijo de estado: `.in` (Bootstrap 3) y `.show` (4/5) los cubre la visibilidad
+    ".modal",  # sin sufijo de estado: de `.in` (Bootstrap 3) y `.show` (4/5) se encarga el filtro
     "main",
     "[role=main]",
     "#app-content",
@@ -55,38 +48,27 @@ _CONTENT_CANDIDATES = (
 )
 # Chrome típico que NO es navegación real (logo, avatar/iniciales, salir...): se descarta
 # SOLO en el fallback sin landmark, donde no podemos apoyarnos en el `<nav>`.
+# Solo nombres concretos. Antes filtraba además cualquier palabra de 1-3 letras, y eso se llevaba
+# por delante secciones reales de un B2B (CRM, API, SEO, FAQ, Ads): desaparecían del menú, el
+# agente no podía navegar a ellas y ni siquiera constaban como pendientes.
 _CHROME_DENY = re.compile(
     r"^(log ?out|sign ?out|log ?in|sign ?in|profile|account|notifications?|search"
-    r"|menu|toggle|options?|[a-z]{1,3})$",
+    r"|menu|toggle|options?|close|back|ok|x)$",
     re.IGNORECASE,
 )
-# Extrae `- rol "nombre"` de un aria_snapshot (YAML). El nombre puede traer espacios de
-# ligaduras de iconos; se normaliza aparte. El cuerpo admite comillas ESCAPADAS (`\"`): con
-# `[^"]*` un `<h1>Informe "Q3" de ventas</h1>` se percibía como `Informe \` y ese título roto
-# llegaba a la voz y al conocimiento acumulado.
+# Nombres del aria_snapshot. Admiten comillas escapadas: si no, un `<h1>Informe "Q3"</h1>` se
+# percibe cortado y ese título roto acaba dicho en voz alta.
 _QUOTED = r'"((?:[^"\\]|\\.)*)"'
 _SNAP_ROW = re.compile(r"-\s+(\w+)\s+" + _QUOTED)
 _HEADING_ROW = re.compile(r"-\s+heading\s+" + _QUOTED)
 
-# RUIDO del aria_snapshot: gasta presupuesto de contexto sin aportar nada al agente.
-# - `/url:`: el agente actúa por TEXTO visible (get_by_role(name=)), nunca por href.
-# - el subárbol de una `- table:`: en un listado es la mayor parte del snapshot, y va aparte y
-#   estructurado en `columns`/`rows`, así que aquí solo estorba. Se colapsa a una línea.
-# Medido en Mautic: entre las dos cosas se comían el recorte ENTERO antes de llegar a la primera
-# fila de datos, y el agente veía tablas con cabecera y sin contenido y decía que estaban vacías.
-#
-# Ambas reglas son ESTRUCTURALES (formato del snapshot de Playwright), no dependen del idioma de
-# la app ni de su framework: se probó antes reescribiendo la fórmula inglesa "Click to sort rows
-# by X" que usan las cabeceras ordenables, y eso sí era arreglar UNA app en vez del problema.
+# Ruido del snapshot, que se come el presupuesto de contexto antes de llegar a los datos:
+# los `/url:` (el agente actúa por texto visible, nunca por href) y el subárbol de las tablas
+# (va aparte y estructurado en `columns`/`rows`). El nombre de la tabla es opcional en la
+# serialización de Playwright. Ambas reglas son del FORMATO, no del idioma ni del framework.
 _URL_LINE = re.compile(r"^\s*-\s+/url:")
-# El nombre accesible es OPCIONAL: Playwright serializa `- table "Contact list":` cuando la tabla
-# tiene <caption> o aria-label. Exigiendo `- table:` a secas, esas tablas se libraban del colapso y
-# su subárbol entero (celda a celda) sobrevivía, duplicando en el árbol las filas que ya van
-# estructuradas aparte. La regla dejaba de ser estructural y pasaba a depender de si la app pone
-# caption, que es justo el tipo de dependencia que se quería quitar.
 _TABLE_LINE = re.compile(r'^(\s*)-\s+table(?:\s+"(?:[^"\\]|\\.)*")?:?\s*$')
-# Nodo SIN nombre accesible. Playwright los serializa sin comillas (`- link:`), no como `- link ""`:
-# con el patrón entrecomillado esta regla no casaba NUNCA y la rama entera era código muerto.
+# Nodo sin nombre accesible. Playwright los emite sin comillas (`- link:`), no como `- link ""`.
 _EMPTY_NODE = re.compile(r"^\s*-\s+\w+:?\s*$")
 
 
@@ -94,10 +76,9 @@ def _denoise(snapshot: str) -> str:
     """Quita del aria_snapshot lo que no ayuda a decidir ni a narrar, conservando la estructura."""
     lines = [ln for ln in snapshot.split("\n") if not _URL_LINE.match(ln)]
     out: list[str] = []
-    saltando_tabla: int | None = None  # indentación de la tabla cuyo contenido se está colapsando
+    saltando_tabla: int | None = None  # indentación de la tabla que se está colapsando
     for i, line in enumerate(lines):
         indent = len(line) - len(line.lstrip())
-        # Dentro de una tabla: se descartan sus descendientes hasta volver a un nivel superior.
         if saltando_tabla is not None:
             if line.strip() and indent <= saltando_tabla:
                 saltando_tabla = None
@@ -106,10 +87,11 @@ def _denoise(snapshot: str) -> str:
         m = _TABLE_LINE.match(line)
         if m:
             saltando_tabla = len(m.group(1))
-            out.append(f"{m.group(1)}- table: (columnas y filas van aparte, en TABLA EN PANTALLA)")
+            out.append(
+                f"{m.group(1)}- table: (columns and rows are listed above, in TABLE ON SCREEN)"
+            )
             continue
-        # Un nodo sin nombre que además se ha quedado sin hijos (su única hija era el /url) no
-        # dice nada: se cae. Si conserva hijos, se mantiene para no dejarlos huérfanos.
+        # Un nodo sin nombre que se ha quedado sin hijos (su única hija era el /url) no dice nada.
         if _EMPTY_NODE.match(line):
             nxt = next((ln for ln in lines[i + 1 :] if ln.strip()), "")
             if not nxt or (len(nxt) - len(nxt.lstrip())) <= indent:
@@ -156,27 +138,28 @@ class ViewKnowledge:
         p = urlparse(self.url)
         return f"{p.path}#{p.fragment}|{self.title}|{_hash(self.content)}"
 
+    # En INGLÉS, igual que el system prompt: esto entra entero en el contexto del modelo, y
+    # mezclarle español mientras se le pide que hable el idioma del cliente lo empuja a cambiar
+    # de idioma solo. Los comentarios del código siguen en español; lo que ve el modelo, no.
     def to_prompt(self, *, is_home: bool = False) -> str:
         out: list[str] = []
         if is_home:
-            out.append(f"PÁGINA DE INICIO ({urlparse(self.url).path})")
+            out.append(f"HOME PAGE ({urlparse(self.url).path})")
             out.append(
-                "ELEMENTOS DE NAVEGACIÓN (clicables; usa EXACTAMENTE estos textos como target de"
-                " 'navigate'):\n" + ("\n".join(f"- {n}" for n in self.nav) or "(ninguno detectado)")
+                "NAVIGATION ITEMS (clickable; use EXACTLY these texts as the target of"
+                " 'navigate'):\n" + ("\n".join(f"- {n}" for n in self.nav) or "(none detected)")
             )
         if self.title:
-            out.append("TÍTULO: " + self.title)
-        # ORDEN DELIBERADO: los datos duros (tabla, campos) van ANTES del árbol de accesibilidad,
-        # porque el llamador recorta por longitud. Con el árbol delante, el recorte se comía justo
-        # lo que el agente necesita para narrar con verdad y dejaba el relleno.
+            out.append("TITLE: " + self.title)
+        # Los datos duros van antes del árbol: quien llama recorta por longitud, así que el recorte
+        # tiene que morder el relleno y no el contenido.
         if self.columns or self.rows or self.rows_unreadable:
             block = []
             if self.columns:
-                block.append("columnas: " + " | ".join(self.columns[:12]))
+                block.append("columns: " + " | ".join(self.columns[:12]))
             if self.rows:
-                # Presupuesto PROPIO y recorte por filas ENTERAS. Sin él, el recorte por caracteres
-                # del llamador parte una fila por la mitad y "- John Smith | john@exam" se lee como
-                # un dato completo: el agente acaba citando de memoria un correo que no existe.
+                # Recorte por filas enteras: una fila partida ("- John Smith | john@exam") se lee
+                # como un dato completo y acaba citada de memoria.
                 usadas: list[str] = []
                 gastado = 0
                 for r in self.rows:
@@ -185,36 +168,35 @@ class ViewKnowledge:
                         break
                     usadas.append(linea)
                     gastado += len(linea)
-                # "visibles en esta página" y no "en total": son los <tr> de ESTE DOM. En un listado
-                # paginado, decir "de 30 en total" llevaba al agente a soltar "tienes 30 contactos"
-                # cuando el paginador de la pantalla pone "1-30 of 4231".
+                # "visibles en esta página" y no "en total": con paginación, el total del producto
+                # está en el paginador, no en el DOM.
                 block.append(
-                    f"filas ({len(usadas)} de {self.row_count} visibles en esta página; si hay"
-                    " paginación NO es el total del producto, no lo presentes como tal):"
+                    f"rows ({len(usadas)} of {self.row_count} visible on THIS page; if the list is"
+                    " paginated this is NOT the product's total — do not present it as such):"
                 )
                 block += usadas
                 if len(usadas) < len(self.rows):
-                    block.append(f"  … y {len(self.rows) - len(usadas)} filas más sin mostrar")
+                    block.append(f"  … and {len(self.rows) - len(usadas)} more rows not shown")
             elif self.rows_unreadable:
                 block.append(
-                    f"(hay {self.row_count} filas en pantalla pero NO he podido leer sus celdas:"
-                    " di que no puedes leerlas, NO digas que la tabla está vacía)"
+                    f"({self.row_count} rows are on screen but I could NOT read their cells:"
+                    " say you can't read them, do NOT say the table is empty)"
                 )
             elif self.columns:
-                block.append("(la tabla no tiene filas: está VACÍA de verdad)")
-            out.append("TABLA EN PANTALLA:\n" + "\n".join(block))
+                block.append("(the table has no rows: it is genuinely EMPTY)")
+            out.append("TABLE ON SCREEN:\n" + "\n".join(block))
         if self.fields:
             lines = []
             for f in self.fields:
                 opts = ""
                 if f.get("options"):
-                    opts = " opciones=[" + ", ".join(f["options"][:6]) + "]"
+                    opts = " options=[" + ", ".join(f["options"][:6]) + "]"
                 name = f.get("name") or ""
-                label = f.get("label") or "(sin etiqueta)"
-                lines.append(f"{label} [name={name}, tipo={f.get('type')}]{opts}")
-            out.append("CAMPOS DE FORMULARIO:\n" + "\n".join(lines[:35]))
+                label = f.get("label") or "(unlabelled)"
+                lines.append(f"{label} [name={name}, type={f.get('type')}]{opts}")
+            out.append("FORM FIELDS:\n" + "\n".join(lines[:35]))
         if self.content:
-            out.append("CONTENIDO (árbol de accesibilidad):\n" + self.content[:_TREE_BUDGET])
+            out.append("CONTENT (accessibility tree):\n" + self.content[:_TREE_BUDGET])
         return "\n\n".join(out)
 
 
@@ -241,17 +223,9 @@ _FIELDS_JS = r"""
     }
     fields.push({ name, label: clean(label), type, options });
   }
-  // TABLA de la región, como DATOS: el aria_snapshot las trae, pero tan abajo y tan verbosas que
-  // el recorte de contexto se las comía siempre. Aquí van compactas y arriba.
-  //
-  // Todo se acota a la MISMA tabla y se indexa por número de COLUMNA (expandiendo colspan), no por
-  // posición del <th>. Indexar por posición desalinea fila y cabecera en tres formas de tabla muy
-  // corrientes: dos tablas en la vista, un <thead> de varias filas, y una primera columna hecha
-  // con <th scope="row">. Desalineada, la narración atribuye cada valor a la columna de al lado:
-  // el agente llega a decir que un contacto se llama "alice@x.com".
-  // La tabla con MÁS filas de datos, no la primera del DOM: un panel puede abrir con una tabla de
-  // filtros o de totales antes del listado, y narrar esa es narrar la pantalla equivocada mientras
-  // el listado real queda invisible.
+  // La TABLA de la vista, como datos: el snapshot la trae, pero tan abajo y tan verbosa que el
+  // recorte se la comía siempre. Se coge la que MÁS filas tiene, no la primera del DOM: un panel
+  // puede abrir con una tabla de filtros y narrar esa deja el listado real invisible.
   let table = null, mejor = -1;
   for (const t of root.querySelectorAll('table')) {
     const n = t.querySelectorAll(':scope > tbody > tr').length;
@@ -262,34 +236,31 @@ _FIELDS_JS = r"""
   if (table) {
     let hrow = table.querySelector('thead tr:last-of-type');   // la fila fina, no la de grupos
     let cabecera = null;
-    // Sin <thead>, una primera fila de <th> dentro del <tbody> es cabecera igual: es una forma
-    // corriente de marcarla, y sin contemplarla la tabla entera se declaraba ILEGIBLE (verificado)
-    // y el agente decía en voz alta que no podía leer unas celdas perfectamente visibles.
+    // Sin <thead>, una primera fila de <th> en el <tbody> también es cabecera.
     if (!hrow) {
       const primera = table.querySelector(':scope > tbody > tr');
       if (primera && primera.querySelector(':scope > th')) { hrow = primera; cabecera = primera; }
     }
+    // Se indexa por número de COLUMNA expandiendo colspan, no por posición del <th>: con dos
+    // tablas, un thead de varias filas o un <th scope="row">, indexar por posición desplaza los
+    // valores una columna y el agente acaba diciendo que el contacto se llama "alice@x.com".
     let col = 0;
     for (const th of (hrow ? hrow.querySelectorAll(':scope > th, :scope > td') : [])) {
       const name = clean(th.innerText);
       if (name && heads.length < 12) heads.push({ i: col, name });
       col += th.colSpan || 1;
     }
-    // Solo filas VISIBLES y solo las hijas directas de este tbody: las ocultas (detalle plegado)
-    // no están en pantalla, y las de una tabla anidada dentro de una celda no son de esta tabla.
+    // Solo filas visibles e hijas directas: las plegadas no están en pantalla y una tabla anidada
+    // en una celda no es esta tabla. El tope de 50 es una red ante un listado sin paginar.
     const trs = [...table.querySelectorAll(':scope > tbody > tr')]
       .filter((tr) => tr !== cabecera && tr.offsetParent !== null);
     total = trs.length;
-    // TODAS las filas de la página, no una muestra: el agente tiene que poder responder "¿quién
-    // es el contacto de Madrid?" sin volver a mirar. El tope de 50 es solo una red de seguridad
-    // ante una tabla enorme sin paginar; el presupuesto real lo aplica `to_prompt`.
     rows = trs.slice(0, 50).map((tr) => {
       const cells = [...tr.querySelectorAll(':scope > th, :scope > td')];   // th de fila incluido
       return heads.map((h) => (cells[h.i] ? clean(cells[h.i].innerText).slice(0, 60) : '') || '—');
     }).filter((r) => r.some((c) => c !== '—'));
-    // "Ilegible" SOLO si había cabeceras y aun así no salió ninguna fila. Sin cabeceras el fallo
-    // es nuestro (no supimos mapear), no de la pantalla, y hacerle decir que no puede leer lo que
-    // sí se ve sería una mentira nueva creada por el mecanismo que existe para evitar mentiras.
+    // Solo es "ilegible" si había cabeceras: sin ellas el fallo es nuestro, y hacerle decir que
+    // no puede leer lo que sí se ve sería otra mentira.
     unreadable = total > 0 && rows.length === 0 && heads.length > 0;
   }
   const columns = heads.map((h) => h.name);
@@ -302,11 +273,9 @@ _FIELDS_JS = r"""
 # de los candidatos aparece. Nunca pide aria_snapshot de algo inexistente (evita el cuelgue).
 async def _content_region(page):
     for sel in _CONTENT_CANDIDATES:
-        # El filtro de visibilidad va DENTRO del selector, no en un is_visible() posterior: con
-        # `.first` + is_visible() bastaba que el primer nodo que casara estuviera oculto para
-        # descartar el candidato entero, aunque hubiera otro visible detrás. Las apps con Bootstrap
-        # dejan varios contenedores de modal ocultos y permanentes en el DOM (en el Mautic de
-        # pruebas hay cinco), así que el modal abierto se perdía y se percibía la vista de detrás.
+        # El filtro de visibilidad va dentro del selector: con `.first` + `is_visible()` bastaba
+        # que el primer nodo estuviera oculto para descartar el candidato, y las apps con Bootstrap
+        # dejan varios contenedores de modal ocultos y permanentes en el DOM.
         loc = page.locator(sel).locator("visible=true").first
         with contextlib.suppress(Exception):
             if await loc.count():
@@ -372,10 +341,8 @@ async def read_view(
     raw = ""
     with contextlib.suppress(Exception):
         raw = await region.aria_snapshot()
-    # `_denoise` va FUERA del suppress de la E/S: es una transformación pura, y si algún día
-    # fallara, tragarlo dejaría `content` vacío. Eso no solo pierde la vista: colapsa `signature`
-    # (dos vistas distintas comparten identidad) y el explorador marca la segunda como redundante,
-    # con lo que un fallo de percepción acaba narrado como un hecho sobre el producto.
+    # `_denoise` queda fuera del suppress: es transformación pura, y tragarse un fallo suyo dejaría
+    # `content` vacío, lo que colapsa `signature` y hace que dos vistas distintas se deduplican.
     content = _denoise(raw)
 
     # Título: primer heading del contenido; si no hay, el <title> de la página.
@@ -398,8 +365,7 @@ async def read_view(
         row_count = data.get("total", 0)
         unreadable = bool(data.get("unreadable"))
     except Exception as e:  # noqa: BLE001
-        # Sin esto el bloque de tabla desaparecía del prompt sin dejar rastro, y una percepción
-        # fallida es indistinguible de una vista que de verdad no tiene tabla.
+        # Sin log, una percepción fallida es indistinguible de una vista que no tiene tabla.
         log.warning("no se pudieron leer campos/tabla de %s: %s", page.url, e)
 
     nav = await discover_nav(page) if want_nav else []
@@ -420,19 +386,16 @@ async def read_view(
     )
 
 
-# Tras un clic, espera a que el TEXTO de la región de contenido cambie (la SPA/servidor pinta la
-# vista nueva). DEVUELVE si cambió: True = cambió, False = se agotó el tope, None = no se pudo
-# determinar. El llamador DEBE mirarlo: un False silenciado significa leer y narrar la vista vieja.
+# Espera a que el texto de la región cambie tras una acción. Devuelve True si cambió, False si se
+# agotó el tope y None si no se pudo determinar; el llamador DEBE mirarlo, porque un False
+# silenciado significa leer y narrar la vista anterior.
 #
-# La lista de candidatos se genera desde `_CONTENT_CANDIDATES` en vez de repetirse a mano aquí.
-# Estaba duplicada y se desincronizó: el que ESPERA vigilaba una región distinta de la que luego se
-# PERCIBE, así que un clic que abría un modal o agotaba el tope entero en silencio (~3 s sin voz en
-# una demo) o daba por cambiada una vista que no lo estaba.
+# Los candidatos salen de `_CONTENT_CANDIDATES` en vez de repetirse aquí: cuando las dos listas se
+# desincronizaron, el que espera vigilaba una región distinta de la que luego se percibe.
 async def wait_for_content_change(page, before: str | None, timeout: float = 4000) -> bool | None:  # noqa: ASYNC109
     if before is None:
-        # Sin línea base no se puede comparar. Y NO vale usar "": el predicado `t !== prev` es
-        # cierto en la primera evaluación con prev vacío, así que la espera volvería en ~0 ms y
-        # se leería la pantalla anterior — justo el fallo que esta espera existe para evitar.
+        # Sin línea base no hay con qué comparar, y usar "" haría que el predicado fuera cierto en
+        # la primera evaluación: la espera volvería al instante sin haber esperado nada.
         log.warning("sin línea base para esperar el cambio de contenido; se espera a ciegas")
         await page.wait_for_timeout(min(timeout, 1200))
         return None
@@ -441,12 +404,8 @@ async def wait_for_content_change(page, before: str | None, timeout: float = 400
         await page.wait_for_function(
             "(prev) => {"
             f" const cands = {json.dumps(list(_CONTENT_CANDIDATES))};"
-            # Primer nodo VISIBLE de cada selector, no el primero del DOM: es la misma semántica
-            # que `_content_region` en Python (`.locator('visible=true').first`). Con
-            # `querySelector` bastaba que el primer `.modal` del documento estuviera oculto para
-            # saltar al selector siguiente y acabar vigilando `main`; entonces, al abrirse un
-            # modal, este predicado no veía cambio ninguno, agotaba el tope entero (medido: 2,76 s
-            # de silencio) y encima informaba de que la vista no había cambiado cuando sí lo hizo.
+            # Primer nodo VISIBLE de cada selector, igual que `_content_region`. Con
+            # `querySelector` bastaba un modal oculto por delante para acabar vigilando `main`.
             " let el = null;"
             " for (const s of cands) {"
             "   for (const c of document.querySelectorAll(s)) {"
@@ -462,7 +421,9 @@ async def wait_for_content_change(page, before: str | None, timeout: float = 400
         changed = True
     except Exception:
         changed = False  # timeout real: se devuelve para que el llamador lo anote
-    await page.wait_for_timeout(250)  # margen para renders tardíos
+    # Margen para renders tardíos, más corto si el cambio ya está confirmado: ahí solo falta el
+    # último repintado, y cada milisegundo aquí es silencio entre la pantalla nueva y la voz.
+    await page.wait_for_timeout(120 if changed else 250)
     return changed
 
 
