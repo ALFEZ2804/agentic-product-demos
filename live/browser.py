@@ -225,7 +225,10 @@ class LiveBrowser:
             step = {"action_type": action_type, "target": target, "value": value}
             origin = self.origin or _origin(self.page.url)
             await _apply_action(self.page, step, origin, self._cursor)
-            await self.page.wait_for_timeout(300)
+            # Pequeño asentamiento antes de leer la vista. Corto a propósito: en navigate/click,
+            # _apply_action ya esperó al cambio de contenido, así que este margen solo cubre el
+            # último render; recortarlo (300->150) resta latencia al hueco entre pantalla y voz.
+            await self.page.wait_for_timeout(150)
             return await read_view(self.page, label=target or self.page.url, want_shot=False)
 
     # Captura la pantalla actual (para el vídeo del agente). Best-effort y SIN lock: a ~4 fps no

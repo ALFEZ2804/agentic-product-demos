@@ -93,6 +93,9 @@ async def human_click(page, locator, state=None):
         await locator.click(timeout=4000)
     except Exception:
         await locator.evaluate("el => el.click()")  # plan B: clic por JS
+    # Pulso visible del clic (el "tap" de cursor.js), para que el clic se perciba en el vídeo.
+    with contextlib.suppress(Exception):
+        await page.evaluate("window.__clickCursor && window.__clickCursor()")
 
 
 # Desliza el cursor hasta el centro de un elemento y espera a que la animación termine.
