@@ -28,8 +28,14 @@ _WS = re.compile(r"\s+")
 _NAV_ROLES = ("button", "link", "menuitem", "tab")
 # Región de contenido principal: primer candidato que EXISTA y sea visible; si ninguno, body.
 _CONTENT_CANDIDATES = (
-    "main", "[role=main]", "#app-content", ".app-content",
-    "#content", ".content", ".page-content", "[role=region]",
+    "main",
+    "[role=main]",
+    "#app-content",
+    ".app-content",
+    "#content",
+    ".content",
+    ".page-content",
+    "[role=region]",
 )
 # Chrome típico que NO es navegación real (logo, avatar/iniciales, salir...): se descarta
 # SOLO en el fallback sin landmark, donde no podemos apoyarnos en el `<nav>`.
@@ -56,14 +62,14 @@ def _hash(text: str) -> str:
 class ViewKnowledge:
     """Inventario consultable de UNA vista: lo que un agente percibe y puede accionar."""
 
-    label: str                 # etiqueta con que se llegó ("(inicio)" para la home)
+    label: str  # etiqueta con que se llegó ("(inicio)" para la home)
     url: str
     title: str
-    content: str               # aria_snapshot de la región de contenido (rico, LLM-friendly)
-    nav: list[str] = field(default_factory=list)         # menú (solo en la home)
-    fields: list[dict] = field(default_factory=list)     # campos de formulario (name/label/opciones)
-    columns: list[str] = field(default_factory=list)     # cabeceras de tabla
-    shot: str | None = None    # captura JPEG base64 (contexto visual para el planner)
+    content: str  # aria_snapshot de la región de contenido (rico, LLM-friendly)
+    nav: list[str] = field(default_factory=list)  # menú (solo en la home)
+    fields: list[dict] = field(default_factory=list)  # campos de formulario (name/label/opciones)
+    columns: list[str] = field(default_factory=list)  # cabeceras de tabla
+    shot: str | None = None  # captura JPEG base64 (contexto visual para el planner)
 
     @property
     def signature(self) -> str:
@@ -79,8 +85,7 @@ class ViewKnowledge:
             out.append(f"PÁGINA DE INICIO ({urlparse(self.url).path})")
             out.append(
                 "ELEMENTOS DE NAVEGACIÓN (clicables; usa EXACTAMENTE estos textos como target de"
-                " 'navigate'):\n"
-                + ("\n".join(f"- {n}" for n in self.nav) or "(ninguno detectado)")
+                " 'navigate'):\n" + ("\n".join(f"- {n}" for n in self.nav) or "(ninguno detectado)")
             )
         if self.title:
             out.append("TÍTULO: " + self.title)
@@ -193,8 +198,9 @@ async def _shot(page) -> str | None:
 
 # PERCEPCIÓN: lee la vista actual y devuelve su conocimiento. Es el primitivo que comparten el
 # explorador batch y el agente en vivo ("analiza y guarda la vista").
-async def read_view(page, *, label: str = "(vista)", want_nav: bool = False,
-                    want_shot: bool = True) -> ViewKnowledge:
+async def read_view(
+    page, *, label: str = "(vista)", want_nav: bool = False, want_shot: bool = True
+) -> ViewKnowledge:
     region, _sel = await _content_region(page)
     content = ""
     with contextlib.suppress(Exception):
@@ -218,8 +224,14 @@ async def read_view(page, *, label: str = "(vista)", want_nav: bool = False,
     shot = await _shot(page) if want_shot else None
 
     return ViewKnowledge(
-        label=label, url=page.url, title=title, content=content,
-        nav=nav, fields=fields, columns=columns, shot=shot,
+        label=label,
+        url=page.url,
+        title=title,
+        content=content,
+        nav=nav,
+        fields=fields,
+        columns=columns,
+        shot=shot,
     )
 
 

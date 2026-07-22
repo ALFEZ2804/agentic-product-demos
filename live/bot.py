@@ -47,6 +47,7 @@ from engine.executor import _origin
 from live.browser import LiveBrowser
 from live.knowledge import KnowledgeState
 from live.safety import is_safe_target
+from live.speech_gate import SpeechGate
 from live.tools import build_tools
 from live.video import BrowserVideoTrack
 
@@ -130,6 +131,12 @@ SYSTEM_PROMPT = (
     " product up and react out loud to whatever is actually on screen.\n"
     "- Ask rather than assume. A short question ('what's your role?', 'more the data side or the"
     " admin side?') is worth more than a canned tour, and it decides where you go next.\n"
+    "- Split MOVING from DESCRIBING into separate turns — never do both in one turn. A turn that"
+    " navigates or clicks must be SHORT: just a brief phrase announcing where you're going, then"
+    " stop. Your NEXT turn describes what actually appeared and does NOT navigate. Move again only"
+    " in a later turn. (The screen changes the instant you navigate, but your voice is still on the"
+    " previous view — describing and moving in the same turn makes the screen run ahead of what"
+    " you're saying.)\n"
     "- Only describe what you actually see in tool results. NEVER invent features or numbers.\n"
     "- The product may contain PLACEHOLDERS (e.g. a chart that says 'Chart visualization would go"
     " here') or obviously BROKEN mock data (e.g. '0.845', '96.168%'). Be honest: say 'this looks"
@@ -203,8 +210,13 @@ async def run_bot(
         ),
     )
 
+    # Gate voz/pantalla: solo con vídeo (Daily) tiene sentido sincronizar el cambio de página con
+    # la voz; en SmallWebRTC no se ve la pantalla, así que sobra la serialización. Va DESPUÉS de
+    # transport.output(), que es quien emite los frames de "bot empieza/deja de hablar".
+    gate = SpeechGate() if send_video else None
+
     # Las herramientas se anuncian en el contexto; sus handlers se auto-registran en el LLM.
-    context = LLMContext(tools=ToolsSchema(build_tools(browser, state)))
+    context = LLMContext(tools=ToolsSchema(build_tools(browser, state, gate)))
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),  # barge-in
@@ -215,7 +227,10 @@ async def run_bot(
     processors = [transport.input(), stt, user_aggregator, llm, tts]
     if send_video:
         processors.append(BrowserVideoTrack(browser))
-    processors += [transport.output(), assistant_aggregator]
+    processors.append(transport.output())
+    if gate is not None:
+        processors.append(gate)
+    processors.append(assistant_aggregator)
     pipeline = Pipeline(processors)
 
     worker = PipelineWorker(

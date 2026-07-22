@@ -23,6 +23,7 @@ from playwright.async_api import (
     async_playwright,
 )
 
+from engine.cursor import CURSOR_SCRIPT
 from engine.executor import _apply_action, _origin, _resolve_field
 from engine.explorer import render_html
 from engine.perception import ViewKnowledge, read_view
@@ -60,17 +61,27 @@ class LiveBrowser:
     async def start(self) -> None:
         self._pw = await async_playwright().start()
         self.browser = await self._pw.chromium.launch(headless=self.headless)
+        # 1280x720 = misma resolución que el vídeo que se publica (ver live/video.py), para que el
+        # frame NO se reescale ni se deforme al capturarlo. device_scale_factor=2 renderiza a 2x y
+        # se reduce a 720p (supersampling): el texto del dashboard sale nítido en vez de pixelado.
         self.ctx = await self.browser.new_context(
-            viewport={"width": 1280, "height": 800}, storage_state=self.storage_state
+            viewport={"width": 1280, "height": 720},
+            device_scale_factor=2,
+            storage_state=self.storage_state,
         )
         # Guard de RED, best-effort. Cubre la navegación directa y los subrecursos de una sola
         # función, sin depender de filtrar en cada entrada (open, navigate...). Pero NO es
         # hermético y no se pretende que lo sea: `context.route` no ve las redirecciones 3xx del
         # servidor ni el handshake de los WebSockets, y `is_safe_target` no resuelve DNS, así que
         # un `nip.io` o un redirect a una IP interna se cuelan. La barrera real contra una URL
-        # HOSTIL es aislar la red del contenedor (ver CRITICA.md). Aquí el target es de confianza,
-        # así que esto sobra de facto; se deja como defensa en profundidad barata.
+        # HOSTIL es aislar la red del contenedor. Aquí el target es de confianza, así que esto
+        # sobra de facto; se deja como defensa en profundidad barata.
         await self.ctx.route("**/*", self._guard_request)
+        # Cursor human-like: cursor.js dibuja un cursor en la propia página y expone
+        # window.__moveCursor/__placeCursor, que usan glide_to/human_click para que se VEAN los
+        # clics en el vídeo del bot. En el contexto (no en la página) para que sobreviva a cada
+        # navegación. Sin esto, glide_to no encontraba window.__moveCursor y no pintaba nada.
+        await self.ctx.add_init_script(CURSOR_SCRIPT)
         self.page = await self.ctx.new_page()
         self._started = True
 
@@ -221,7 +232,9 @@ class LiveBrowser:
     # debe competir con las acciones; si la página está navegando o ya cerrada, devuelve None.
     async def screenshot_jpeg(self) -> bytes | None:
         try:
-            return await self.page.screenshot(type="jpeg", quality=55)
+            # quality alto: la captura la vuelve a comprimir Daily con su códec, así que una fuente
+            # con pocos artefactos evita apilar dos pérdidas sobre el texto. A 4 fps el coste sobra.
+            return await self.page.screenshot(type="jpeg", quality=90)
         except Exception:
             return None
 

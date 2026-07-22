@@ -104,8 +104,11 @@ Claves en `.env` (ver `.env.example`): `ANTHROPIC_API_KEY`, `DEEPGRAM_KEY`,
   `read_current_view`, `whats_learned`) que conducen el navegador y devuelven lo que se ve.
 - `knowledge.py` — `KnowledgeState`: conocimiento que CRECE durante la llamada.
 - `safety.py` — `is_safe_target`: filtro best-effort de URLs. Se aplica como guard de red
-  (`context.route` en `browser.py`). No es hermético (ver "Hardening" y CRITICA.md).
+  (`context.route` en `browser.py`). No es hermético (ver "Hardening ya hecho" arriba).
 - `video.py` — `BrowserVideoTrack`: publica la pantalla del navegador como cámara del bot (Daily).
+- `speech_gate.py` — `SpeechGate`: procesador que observa cuándo el bot habla; los tools esperan
+  a que termine la frase antes de mover la página, para que el visual no se adelante a la voz.
+  Solo con vídeo. No es preconocimiento ni barra de carga: la espera va llena por el anuncio.
 - `frontend.py` + `static/live.html` — la web del producto (`/`): caja de URL → crea la sala
   Daily (`/start`) y embebe la videollamada.
 

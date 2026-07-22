@@ -44,7 +44,10 @@ class BrowserVideoTrack(FrameProcessor):
             try:
                 jpeg = await self._browser.screenshot_jpeg()
                 if jpeg:
-                    img = Image.open(io.BytesIO(jpeg)).convert("RGB").resize((w, h))
+                    # LANCZOS: la captura viene a 2x (device_scale_factor en browser.py); bajarla a
+                    # 720p con un buen filtro es supersampling -> texto nítido, no pixelado.
+                    img = Image.open(io.BytesIO(jpeg)).convert("RGB")
+                    img = img.resize((w, h), Image.Resampling.LANCZOS)
                     await self.push_frame(
                         OutputImageRawFrame(image=img.tobytes(), size=(w, h), format="RGB")
                     )

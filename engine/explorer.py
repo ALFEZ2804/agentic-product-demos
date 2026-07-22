@@ -48,9 +48,9 @@ async def explore_on_page(page, base_url, deadline_s=150):
     shots = [home.shot]
     knowledge = {home.signature: home}  # almacén de conocimiento consultable: {identidad: vista}
 
-    visited: list[str] = []       # secciones nuevas capturadas
-    redundant: list[str] = []     # se alcanzó pero es una vista YA conocida (p.ej. el propio Home)
-    missed: list[str] = []        # no se pudo resolver/clicar (hueco real de cobertura)
+    visited: list[str] = []  # secciones nuevas capturadas
+    redundant: list[str] = []  # se alcanzó pero es una vista YA conocida (p.ej. el propio Home)
+    missed: list[str] = []  # no se pudo resolver/clicar (hueco real de cobertura)
     start = time.monotonic()
 
     for idx, label in enumerate(nav_labels):
@@ -72,8 +72,10 @@ async def explore_on_page(page, base_url, deadline_s=150):
 
         try:
             before = await content_text(page)
-            await human_click(page, loc)                    # clic robusto (con plan B por JS)
-            changed = await wait_for_content_change(page, before)  # espera real (devuelve si cambió)
+            await human_click(page, loc)  # clic robusto (con plan B por JS)
+            changed = await wait_for_content_change(
+                page, before
+            )  # espera real (devuelve si cambió)
             if not changed:
                 log.debug("la vista no cambió tras clicar %r (posible no-navegación)", label)
             view = await read_view(page, label=label, want_shot=True)
@@ -92,10 +94,19 @@ async def explore_on_page(page, base_url, deadline_s=150):
         shots.append(view.shot)
         visited.append(label)
 
-    coverage = {"total": len(nav_labels), "visited": visited, "redundant": redundant, "missed": missed}
+    coverage = {
+        "total": len(nav_labels),
+        "visited": visited,
+        "redundant": redundant,
+        "missed": missed,
+    }
     log.info(
         "cobertura: %d/%d nuevas; visitadas=%s; redundantes=%s; sin capturar=%s",
-        len(visited), len(nav_labels), visited, redundant, missed,
+        len(visited),
+        len(nav_labels),
+        visited,
+        redundant,
+        missed,
     )
     return {
         "pages": pages,

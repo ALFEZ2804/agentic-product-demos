@@ -53,7 +53,7 @@ async def reveal(page, label, state=None):
     header = page.locator('[data-demo-reveal="1"]').first
     try:
         await human_click(page, header, state)  # cursor -> cabecera -> clic visible
-        await page.wait_for_timeout(500)          # deja que la animación de despliegue termine
+        await page.wait_for_timeout(500)  # deja que la animación de despliegue termine
         return True
     except Exception:
         return False

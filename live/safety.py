@@ -2,8 +2,8 @@
 # (loopback, RFC1918, link-local/metadatos, y sus disfraces numéricos/unicode). Lo usan `bot.py`
 # (al recibir la URL) y el guard de red de `browser.py`. NO es hermético: no resuelve DNS, así
 # que un nombre público que apunte a una IP interna (p. ej. `nip.io`) se cuela. Cerrar eso de
-# verdad es aislamiento de red del contenedor, no código (ver CRITICA.md). Con el target de
-# confianza de la demo esto basta.
+# verdad es aislamiento de red del contenedor, no código. Con el target de confianza de la demo
+# esto basta.
 
 import ipaddress
 import socket

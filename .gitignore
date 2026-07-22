@@ -14,5 +14,15 @@ auth_state.json
 .auth_profile/
 shots/
 
+# Script que abre un navegador y vuelca la sesión de login: nunca al repo (toca credenciales)
+save_auth.py
+
+# Marca de "descargado de internet" que crea Windows (Alternate Data Stream), no es del proyecto
+*:Zone.Identifier
+
 # Documento de handoff personal (notas de trabajo, no forma parte del repo)
 HANDOFF.md
+
+# Crítica del agente de Karumi: especulación mientras no hayamos visto su agente real.
+# Se mantiene en disco como borrador personal, fuera del repo.
+CRITICA.md

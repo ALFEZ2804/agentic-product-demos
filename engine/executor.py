@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 from playwright.async_api import async_playwright
 
 from .cursor import CURSOR_SCRIPT, glide_to, human_click, place_cursor, resolve_or_reveal
+from .perception import content_text, wait_for_content_change
 from .planner import plan_demo
 
 
@@ -64,13 +65,17 @@ async def _apply_action(page, step, origin, state):
     if action_type == "navigate":
         loc = await resolve_or_reveal(page, target, state)  # despliega submenús si hace falta
         if loc:
-            await human_click(page, loc, state)   # clic robusto (visible + plan B por JS)
-            await page.wait_for_timeout(1200)      # deja que la vista se pinte
+            before = await content_text(page)
+            await human_click(page, loc, state)  # clic robusto (visible + plan B por JS)
+            # Adaptativo en vez de esperar 1200 ms fijos: vuelve en cuanto el contenido cambia
+            # (más un pequeño margen), así una SPA rápida no arrastra ese segundo largo de latencia.
+            await wait_for_content_change(page, before, timeout=1200)
             await place_cursor(page, state)
         elif target.startswith("/") or target.startswith("http"):
             dest = target if target.startswith("http") else origin + target
+            before = await content_text(page)
             await page.goto(dest, wait_until="domcontentloaded", timeout=60000)
-            await page.wait_for_timeout(800)
+            await wait_for_content_change(page, before, timeout=1200)
             await place_cursor(page, state)
         else:
             raise ValueError(f"couldn't find the menu item {target!r}")
@@ -147,6 +152,7 @@ async def execute_on_page(page, plan, origin, emit=None, state=None):
 async def run_demo(base_url, headless=True, shot_dir=None, on_step=None, storage_state=None):
     origin = _origin(base_url)
     from .explorer import explore_app
+
     explored = await explore_app(base_url, headless=headless, storage_state=storage_state)
     plan = await plan_demo(explored["pages"], explored.get("shots"))
 
