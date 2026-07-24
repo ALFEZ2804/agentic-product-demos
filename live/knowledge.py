@@ -51,9 +51,6 @@ class KnowledgeState:
         ok = [s.label for s in self.sections if s.ok]
         return f"{len(ok)}/{len(self.nav_labels) or '?'} sections explored"
 
-    # Resumen COMPACTO para inyectar en el contexto del LLM. Prioriza: qué es la app, qué
-    # secciones hay, qué se ha visto ya (con su contenido) y qué queda por descubrir. Se acota
-    # para no saturar la ventana de contexto (gestión de contexto = lo que evalúa Toni).
     # Recorta por líneas enteras: una fila partida ("- John Smith | john@exam") se lee como un dato
     # completo y acaba citada de memoria. Un árbol cortado, en cambio, es basura evidente.
     @staticmethod
@@ -68,8 +65,9 @@ class KnowledgeState:
             gastado += len(line) + 1
         return "\n".join(out)
 
-    # En inglés, por lo mismo que `ViewKnowledge.to_prompt`: es contexto del modelo, no texto
-    # nuestro, y mezclarle idiomas le hace cambiar de idioma con el cliente.
+    # Resumen compacto para el contexto del LLM: qué es la app, qué secciones hay, qué se ha visto
+    # y qué queda. En inglés por lo mismo que `ViewKnowledge.to_prompt`: es contexto del modelo, y
+    # mezclarle idiomas le hace cambiar de idioma con el cliente.
     def summary_for_llm(self, *, max_sections: int = 8, per_section: int = 600) -> str:
         if not self.url:
             return "No URL has been opened yet. You know nothing about the product so far."

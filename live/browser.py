@@ -46,7 +46,7 @@ class LiveBrowser:
         self.headless = headless
         self.login_origin = login_origin
         # Se rellenan en start(); tipados como concretos para no comprobar None en cada método
-        # (ensure_started garantiza que existen antes de usarse; close() los vuelve a None).
+        # (ensure_started garantiza que existen antes de usarse; close() invalida el navegador).
         self._pw: Playwright = None  # type: ignore[assignment]
         self.browser: Browser = None  # type: ignore[assignment]
         self.ctx: BrowserContext = None  # type: ignore[assignment]
@@ -59,31 +59,37 @@ class LiveBrowser:
         self.login_ok: bool | None = None  # None=sin muro; True/False=resultado del auto-login
 
     async def start(self) -> None:
-        self._pw = await async_playwright().start()
-        self.browser = await self._pw.chromium.launch(headless=self.headless)
-        # 1280x720 = misma resolución que el vídeo que se publica (ver live/video.py), para que el
-        # frame NO se reescale ni se deforme al capturarlo. device_scale_factor=2 renderiza a 2x y
-        # se reduce a 720p (supersampling): el texto del dashboard sale nítido en vez de pixelado.
-        self.ctx = await self.browser.new_context(
-            viewport={"width": 1280, "height": 720},
-            device_scale_factor=2,
-            storage_state=self.storage_state,
-        )
-        # Guard de RED, best-effort. Cubre la navegación directa y los subrecursos de una sola
-        # función, sin depender de filtrar en cada entrada (open, navigate...). Pero NO es
-        # hermético y no se pretende que lo sea: `context.route` no ve las redirecciones 3xx del
-        # servidor ni el handshake de los WebSockets, y `is_safe_target` no resuelve DNS, así que
-        # un `nip.io` o un redirect a una IP interna se cuelan. La barrera real contra una URL
-        # HOSTIL es aislar la red del contenedor. Aquí el target es de confianza, así que esto
-        # sobra de facto; se deja como defensa en profundidad barata.
-        await self.ctx.route("**/*", self._guard_request)
-        # Cursor human-like: cursor.js dibuja un cursor en la propia página y expone
-        # window.__moveCursor/__placeCursor, que usan glide_to/human_click para que se VEAN los
-        # clics en el vídeo del bot. En el contexto (no en la página) para que sobreviva a cada
-        # navegación. Sin esto, glide_to no encontraba window.__moveCursor y no pintaba nada.
-        await self.ctx.add_init_script(CURSOR_SCRIPT)
-        self.page = await self.ctx.new_page()
-        self._started = True
+        # Si algo falla a medio arrancar (launch OK pero new_context/new_page no), se cierra lo ya
+        # abierto antes de propagar: sin esto quedaba un Chromium huérfano y el siguiente intento
+        # lanzaba otro encima, acumulándolos en el proceso de larga vida del deploy.
+        try:
+            self._pw = await async_playwright().start()
+            self.browser = await self._pw.chromium.launch(headless=self.headless)
+            # 1280x720 = misma resolución que el vídeo que se publica (ver live/video.py), para que
+            # el frame NO se reescale al capturarlo. device_scale_factor=2 renderiza a 2x y baja a
+            # 720p (supersampling): el texto del dashboard sale nítido en vez de pixelado.
+            self.ctx = await self.browser.new_context(
+                viewport={"width": 1280, "height": 720},
+                device_scale_factor=2,
+                storage_state=self.storage_state,
+            )
+            # Guard de RED, best-effort. Cubre la navegación directa y los subrecursos sin filtrar
+            # en cada entrada (open, navigate...). NO es hermético: `context.route` no ve las 3xx ni
+            # el handshake de los WebSockets, e `is_safe_target` no resuelve DNS, así que un
+            # `nip.io` o un redirect a IP interna se cuelan. La barrera real es aislar la red del
+            # contenedor; aquí el target es de confianza.
+            await self.ctx.route("**/*", self._guard_request)
+            # Cursor human-like: cursor.js dibuja el cursor en la página y expone
+            # window.__moveCursor/__placeCursor. En el contexto (no en la página) para que sobreviva
+            # a cada navegación.
+            await self.ctx.add_init_script(CURSOR_SCRIPT)
+            self.page = await self.ctx.new_page()
+            self._started = True
+        except BaseException:
+            # BaseException (no solo Exception) para cubrir también una cancelación a mitad de
+            # arranque: si no, el timeout de una tool dejaría el Chromium a medias sin cerrar.
+            await self.close()
+            raise
 
     async def _guard_request(self, route: Route) -> None:
         url = route.request.url
@@ -119,7 +125,7 @@ class LiveBrowser:
             self.origin = _origin(url)
             await render_html(self.page, url)
             self.login_ok = await self._maybe_login()  # None=sin muro; False=no se pudo entrar
-            return await read_view(self.page, label="(inicio)", want_nav=True, want_shot=False)
+            return await read_view(self.page, label="(inicio)", want_nav=True)
 
     # ¿La página está AHORA MISMO en el origen donde se permite autocompletar? Se consulta varias
     # veces durante el login porque la página puede navegar entre medias.
@@ -205,17 +211,25 @@ class LiveBrowser:
         await self.page.wait_for_timeout(1500)
 
         # ¿Sigue el campo de contraseña? -> el login no cuajó (credenciales malas o timing).
+        # Pesimista ante excepción: si no se puede verificar (el check corre justo tras enviar, con
+        # la página navegando), NO se declara login OK. Optimista, el agente narraría "aquí está tu
+        # dashboard" sobre una pantalla de error de login.
         still = self.page.locator('input[type="password"]').first
-        ok = True
-        with contextlib.suppress(Exception):
+        ok = False
+        verificado = False
+        try:
             ok = not (await still.count() > 0 and await still.is_visible())
-        log.info("login: %s", "OK" if ok else "no cuajó (¿credenciales?)")
+            verificado = True
+        except Exception as e:  # noqa: BLE001
+            log.warning("no se pudo verificar el login (¿página navegando?): %s", e)
+        if verificado:
+            log.info("login: %s", "OK" if ok else "no cuajó (¿credenciales?)")
         return ok
 
     async def read_current(self) -> ViewKnowledge:
         async with self._lock:
             await self.ensure_started()
-            return await read_view(self.page, label=self.page.url, want_shot=False)
+            return await read_view(self.page, label=self.page.url)
 
     # Ejecuta una acción (navigate/click/type/select) y devuelve la percepción resultante junto
     # con si la vista cambió. Si es False, lo percibido puede ser la pantalla anterior y quien
@@ -232,16 +246,18 @@ class LiveBrowser:
             # el cambio está confirmado y más largo cuando no, que es cuando puede faltar pintura.
             # Es silencio entre la pantalla nueva y la narración, así que no conviene pasarse.
             await self.page.wait_for_timeout(150 if changed else 350)
-            view = await read_view(self.page, label=target or self.page.url, want_shot=False)
+            view = await read_view(self.page, label=target or self.page.url)
             return view, changed
 
     # Captura la pantalla actual (para el vídeo del agente). Best-effort y SIN lock: a ~4 fps no
     # debe competir con las acciones; si la página está navegando o ya cerrada, devuelve None.
     async def screenshot_jpeg(self) -> bytes | None:
         try:
-            # quality alto: la captura la vuelve a comprimir Daily con su códec, así que una fuente
-            # con pocos artefactos evita apilar dos pérdidas sobre el texto. A 4 fps el coste sobra.
-            return await self.page.screenshot(type="jpeg", quality=90)
+            # timeout corto: no lo cubre ningún `timeout_secs` de tool (lo llama el bucle de vídeo,
+            # no el LLM), así que sin esto un frame lento colgaría hasta el default de 30s de
+            # Playwright y congelaría la cámara. El presupuesto por frame es ~250 ms.
+            # quality alto: Daily lo recomprime; una fuente limpia evita apilar pérdidas.
+            return await self.page.screenshot(type="jpeg", quality=90, timeout=2000)
         except Exception:
             return None
 
@@ -250,6 +266,7 @@ class LiveBrowser:
         browser, pw = self.browser, self._pw
         self.browser = None  # type: ignore[assignment]
         self._pw = None  # type: ignore[assignment]
+        self.ctx = None  # type: ignore[assignment]
         self.page = None  # type: ignore[assignment]
         self._started = False
         if browser is not None:

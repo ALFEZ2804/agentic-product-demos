@@ -10,12 +10,15 @@ Prueba técnica de AI Engineer (Karumi / Rebolt). Stack: **pipecat** (voz) + **D
 (STT) + Claude (LLM) + ElevenLabs (TTS) + Playwright (percepción/conducción del navegador por
 árbol de accesibilidad).
 
-Hay **dos entradas** en el repo:
-1. **`live/` — el agente EN VIVO** (lo que evalúa la prueba). Se une a la call y aprende la web
-   mientras habla.
-2. **`web/` — generador batch** (secundario, determinista). Dada una URL, pre-genera una demo
-   guiada y la reproduce con voz + vídeo. Útil como "demo enlatada" de respaldo; **no** es el
-   entregable principal.
+**Alcance (honesto).** Está pensado para web apps de HTML estándar —dashboards, CRMs, paneles de
+admin— y landing/marketing pages, que es la familia que comparte patrones estables (sidebar,
+listas/tablas, formularios) y se percibe bien por el árbol de accesibilidad. El login por
+email+password lo resuelve la fontanería. **No** es un browser-agent genérico para cualquier URL:
+apps con anti-bot, login social/OAuth o captcha, y UIs muy dinámicas tipo canvas quedan fuera y
+pueden fallar en vivo.
+
+**Para probarlo rápido**, usa la versión desplegada (ver *Deploy*, abajo) en vez de clonar: evita
+montar el entorno y las claves. Puede pedir un código de acceso.
 
 ## Requisitos
 
@@ -27,13 +30,15 @@ Hay **dos entradas** en el repo:
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m playwright install chromium
-cp .env.example .env    # rellena ANTHROPIC_API_KEY, DEEPGRAM_KEY, ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID
+.venv/bin/python -m playwright install chromium   # en Linux: `install --with-deps chromium` (trae las libs de sistema)
+cp .env.example .env    # copia la plantilla VACÍA; luego rellena tus claves (no van en el repo)
 ```
 
-Variables de entorno: ver `.env.example`. La clave de Deepgram puede ser `DEEPGRAM_KEY` o
-`DEEPGRAM_API_KEY`. `LIVE_TARGET_URL` (opcional) es la URL **por defecto**: se usa cuando la
-landing no manda otra, y el agente decide en qué momento de la conversación abrirla.
+Playwright descarga su propio Chromium (~150 MB), no usa el Chrome del sistema; en Mac/Windows va
+sin más. Las claves de API son tuyas y se ponen en el `.env` local — el repo no las trae.
+`.env.example` documenta todas; la de Deepgram vale como `DEEPGRAM_KEY` o `DEEPGRAM_API_KEY`.
+`LIVE_TARGET_URL` (opcional) es la URL **por defecto**: se usa cuando la landing no manda otra, y
+el agente decide en qué momento de la conversación abrirla.
 
 ## Ejecutar el agente EN VIVO (principal)
 
@@ -67,13 +72,6 @@ voz/pantalla.
 - Como alternativa, el navegador arranca logueado si existe un `auth_state.json` (formato
   `storage_state` de Playwright) en la raíz, o `AUTH_STATE_B64` en el entorno. Esa vía es para
   logins que no son email+password; ojo con que la sesión guardada caduca.
-
-## Ejecutar el generador batch (secundario)
-
-```bash
-.venv/bin/uvicorn web.app:app --host 127.0.0.1 --port 8000
-# abre http://localhost:8000  → pega una URL → Generar journey → Reproducir
-```
 
 ## Deploy (Railway)
 
@@ -113,19 +111,17 @@ imagen** — `.dockerignore` excluye `.env` y `auth_state.json`. Avisos:
 - **`live/speech_gate.py`** — retiene el cambio de pantalla hasta que el agente termina de hablar,
   para que el visual no se adelante a la voz.
 - **`live/video.py`** — publica la pantalla del navegador como cámara del bot.
-- **`engine/`** — capa reutilizada por el agente en vivo y por el batch: `perception.py` (lee la
-  vista: árbol de accesibilidad limpiado + tabla y campos extraídos como datos),
-  `explorer.py` (descubre la navegación), `executor.py`/`cursor.py` (acciones de navegador con
-  cursor visible), `planner.py` (guion del batch).
-- **`web/app.py`** — servidor del batch (FastAPI + WebSocket + screencast CDP).
+- **`engine/`** — motor de percepción/actuación del navegador que usa `live/`: `perception.py`
+  (lee la vista: árbol de accesibilidad limpiado + tabla y campos extraídos como datos),
+  `executor.py` (aplica las acciones), `explorer.py` (`render_html`), `cursor.py` (cursor visible).
 
 ## Calidad
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt     # ruff, mypy, pytest
-.venv/bin/python -m pytest                        # 81 tests, ~13 s, sin red
+.venv/bin/python -m pytest                        # 105 tests, ~25 s, sin red
 .venv/bin/ruff check .
-.venv/bin/mypy --ignore-missing-imports engine web live
+.venv/bin/mypy --ignore-missing-imports engine live
 ```
 
 Los tests cubren lo determinista y de fallo silencioso, que aquí es lo que hace que el agente

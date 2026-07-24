@@ -135,7 +135,10 @@ async def test_el_margen_de_reproduccion_se_respeta():
     tarea = asyncio.create_task(callar_luego())
     t0 = time.monotonic()
     await gate.wait_until_idle(grace=0.3, settle=0.1, playout=0.3)
-    assert time.monotonic() - t0 >= 0.5, "no se esperó el turno más el margen de reproducción"
+    transcurrido = time.monotonic() - t0
+    # 0.2 (stop) + 0.1 (settle) + 0.3 (playout) ~= 0.6. La cota alta caza un cuelgue: sin ella un
+    # gate que no detectara el fin de turno esperaría hasta el timeout (50s) y también pasaría.
+    assert 0.5 <= transcurrido < 1.5, transcurrido
     await tarea
 
 

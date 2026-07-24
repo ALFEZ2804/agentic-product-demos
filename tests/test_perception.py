@@ -6,6 +6,7 @@ from engine.perception import (
     _TABLE_LINE,
     _denoise,
     content_text,
+    discover_nav,
     read_view,
     wait_for_content_change,
 )
@@ -21,7 +22,7 @@ async def test_fila_con_th_de_cabecera_no_desplaza_columnas(html):
         <thead><tr><th>Name</th><th>Email</th><th>City</th></tr></thead>
         <tbody><tr><th scope="row">Alice</th><td>alice@x.com</td><td>Madrid</td></tr></tbody>
       </table></main>""")
-    vista = await read_view(page, want_shot=False)
+    vista = await read_view(page)
     assert vista.columns == ["Name", "Email", "City"]
     assert vista.rows == [["Alice", "alice@x.com", "Madrid"]]
 
@@ -36,7 +37,7 @@ async def test_thead_de_dos_filas_usa_la_fila_fina(html):
         </thead>
         <tbody><tr><td>Alice</td><td>alice@x.com</td><td>Madrid</td></tr></tbody>
       </table></main>""")
-    vista = await read_view(page, want_shot=False)
+    vista = await read_view(page)
     assert vista.columns == ["Name", "Email", "City"]
     assert vista.rows == [["Alice", "alice@x.com", "Madrid"]]
 
@@ -48,7 +49,7 @@ async def test_columna_vacia_conserva_su_hueco(html):
         <thead><tr><th>Name</th><th>Stage</th><th>Points</th></tr></thead>
         <tbody><tr><td>Alice</td><td></td><td>50</td></tr></tbody>
       </table></main>""")
-    vista = await read_view(page, want_shot=False)
+    vista = await read_view(page)
     assert vista.rows == [["Alice", "—", "50"]]
 
 
@@ -60,7 +61,7 @@ async def test_sin_thead_las_cabeceras_del_tbody_valen(html):
         <tr><th>Name</th><th>Email</th></tr>
         <tr><td>Alice</td><td>alice@x.com</td></tr>
       </tbody></table></main>""")
-    vista = await read_view(page, want_shot=False)
+    vista = await read_view(page)
     assert vista.columns == ["Name", "Email"]
     assert vista.rows == [["Alice", "alice@x.com"]]
     assert vista.rows_unreadable is False
@@ -80,7 +81,7 @@ async def test_se_elige_la_tabla_con_mas_filas(html):
           <tr><td>Bob</td><td>b@x.com</td></tr>
         </tbody></table>
       </main>""")
-    vista = await read_view(page, want_shot=False)
+    vista = await read_view(page)
     assert vista.columns == ["Nombre", "Email"]
     assert vista.row_count == 2
 
@@ -95,7 +96,7 @@ async def test_las_filas_ocultas_no_cuentan(html):
           <tr style="display:none"><td>oculta</td></tr>
           <tr><td>Ratón</td></tr>
         </tbody></table></main>""")
-    vista = await read_view(page, want_shot=False)
+    vista = await read_view(page)
     assert vista.row_count == 2
     assert vista.rows == [["Teclado"], ["Ratón"]]
 
@@ -107,7 +108,7 @@ async def test_se_perciben_todas_las_filas_de_la_pagina(html):
         "<main><table><thead><tr><th>Nombre</th><th>Email</th></tr></thead>"
         f"<tbody>{filas}</tbody></table></main>"
     )
-    vista = await read_view(page, want_shot=False)
+    vista = await read_view(page)
     assert vista.row_count == 30
     assert len(vista.rows) == 30
     assert "Persona 29" in vista.to_prompt()
@@ -120,7 +121,7 @@ async def test_tabla_vacia_se_declara_vacia(html):
     page = await html(
         "<main><table><thead><tr><th>Name</th></tr></thead><tbody></tbody></table></main>"
     )
-    vista = await read_view(page, want_shot=False)
+    vista = await read_view(page)
     assert vista.row_count == 0
     assert vista.rows_unreadable is False
     assert "genuinely EMPTY" in vista.to_prompt()
@@ -132,10 +133,32 @@ async def test_el_prompt_no_presenta_las_filas_como_el_total(html):
         "<main><table><thead><tr><th>N</th></tr></thead>"
         "<tbody><tr><td>uno</td></tr></tbody></table></main>"
     )
-    vista = await read_view(page, want_shot=False)
+    vista = await read_view(page)
     texto = vista.to_prompt()
     assert "visible on THIS page" in texto
     assert "of the product's total" not in texto
+
+
+# ---------- menú (discover_nav) ----------
+
+
+async def test_una_seccion_de_tres_letras_no_desaparece_del_menu(html):
+    # Una sigla de sección de 1-3 letras (CRM) no es chrome: debe seguir en el menú.
+    page = await html(
+        '<div><a href="/a">CRM</a><a href="/b">Contacts</a></div><main><h1>H</h1></main>'
+    )
+    nav = await discover_nav(page)
+    assert "CRM" in nav
+    assert "Contacts" in nav
+
+
+async def test_el_chrome_evidente_si_se_filtra(html):
+    page = await html(
+        '<div><a href="/a">Log out</a><a href="/b">Contacts</a></div><main><h1>H</h1></main>'
+    )
+    nav = await discover_nav(page)
+    assert "Contacts" in nav
+    assert "Log out" not in nav
 
 
 # ---------- región percibida ----------
@@ -146,7 +169,7 @@ async def test_un_modal_abierto_tapa_la_vista_de_detras(html):
       <main><h1>Listado</h1></main>
       <div role="dialog"><h1>New Campaign</h1>
         <label for="n">Nombre</label><input id="n" type="text"></div>""")
-    vista = await read_view(page, want_shot=False)
+    vista = await read_view(page)
     assert vista.title == "New Campaign"
     assert [c.get("label") for c in vista.fields] == ["Nombre"]
 
@@ -156,7 +179,7 @@ async def test_un_modal_oculto_no_secuestra_la_region(html):
     page = await html("""
       <div class="modal" style="display:none"><h1>Oculto</h1></div>
       <main><h1>Listado</h1></main>""")
-    vista = await read_view(page, want_shot=False)
+    vista = await read_view(page)
     assert vista.title == "Listado"
 
 
@@ -166,7 +189,7 @@ async def test_se_percibe_el_modal_visible_aunque_haya_otros_ocultos(html):
       <div class="modal" style="display:none"><h1>Oculto 2</h1></div>
       <main><h1>Listado</h1></main>
       <div class="modal"><h1>Nuevo contacto</h1></div>""")
-    vista = await read_view(page, want_shot=False)
+    vista = await read_view(page)
     assert vista.title == "Nuevo contacto"
 
 
@@ -202,7 +225,7 @@ def test_denoise_conserva_el_resto_de_la_estructura():
 
 async def test_titulo_con_comillas_se_lee_entero(html):
     page = await html('<main><h1>Informe "Q3" de ventas</h1></main>')
-    vista = await read_view(page, want_shot=False)
+    vista = await read_view(page)
     assert vista.title == 'Informe "Q3" de ventas'
 
 

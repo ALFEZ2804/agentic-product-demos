@@ -1,34 +1,27 @@
 # ── Agente de voz EN VIVO (pipecat 1.5) ──
 # Stack de la prueba de Karumi: STT Deepgram, LLM Anthropic, TTS ElevenLabs, VAD Silero
-# (barge-in) y transporte SmallWebRTC (embebido en el navegador, sin cuenta externa).
-# Pinneado: la API de pipecat se mueve entre versiones.
+# (barge-in). Transporte principal Daily (sala de vídeo real); SmallWebRTC embebido queda como
+# alternativa sin cuenta externa (solo audio). Pinneado: la API de pipecat se mueve entre versiones.
 pipecat-ai[webrtc,daily,deepgram,anthropic,elevenlabs,silero,runner]==1.5.0
                         # `runner` NO es opcional: el entrypoint (`live/bot.py`, `live/frontend.py`)
-                        # importa `pipecat.runner.*`. Sin el extra, sus dependencias (fastapi,
-                        # uvicorn, python-dotenv, prebuilt) se instalaban sueltas y sin cota, así
-                        # que un fastapi 1.0 entraría sin quejarse mientras pipecat exige <1:
+                        # importa `pipecat.runner.*`. Los extras traen anthropic, fastapi, uvicorn,
+                        # python-dotenv y prebuilt con sus cotas; declararlos sueltos y sin cota daba
                         # build verde y contenedor roto al importar.
 pipecat-ai-prebuilt         # UI cliente de voz que sirve el runner en /client
 # Opcional (solo para `pipecat init`/scaffolding): pip install "pipecat-ai[cli]"
 
-# ── Motor de percepción / conducción del navegador ──
-playwright==1.61.0      # navegador (accesibilidad + acciones). Tras instalar: python -m playwright install chromium
-                        # Pinneado: el Dockerfile usa la imagen mcr…/playwright:v1.61.0-noble y
-                        # Playwright exige que sus binarios casen con la versión del paquete.
-pillow                  # live/video.py convierte el screenshot a frame RGB para la cámara del bot.
-                        # Hoy llega por transitiva, pero es un import DIRECTO: sin declararlo, un
-                        # cambio aguas arriba mata el deploy al importar.
-loguru                  # mismo caso: import directo en live/{bot,frontend,video}.py. Llega con
-                        # pipecat, pero el día que pipecat cambie de logger, el deploy revienta.
-starlette               # mismo caso: live/frontend.py importa sus tipos ASGI para el middleware
-                        # del código de acceso. Llega con fastapi.
-anthropic               # SDK de Claude (planner del batch: structured outputs)
-elevenlabs              # SDK de voz que usa voice/tts.py (el batch). El extra [elevenlabs] de
-                        # pipecat NO lo arrastra: sin esta línea, web/app.py falla al importar.
+# ── Imports directos: se declaran aunque pipecat los traiga por transitiva, para que un cambio
+#    aguas arriba no mate el deploy al importar ──
+fastapi                 # live/frontend.py importa fastapi.responses (el runner también lo usa)
+uvicorn[standard]       # servidor ASGI sobre el que corre el runner de pipecat
+pillow                  # live/video.py convierte el screenshot a frame RGB para la cámara del bot
+loguru                  # import directo en live/{bot,frontend,video}.py
+starlette               # live/frontend.py importa sus tipos ASGI para el middleware del código
 
-# ── Interfaz web batch ──
-fastapi                 # servidor + WebSocket
-uvicorn[standard]       # ASGI (incluye websockets)
+# ── Navegador ──
+playwright==1.61.0      # accesibilidad + acciones. Tras instalar: python -m playwright install chromium
+                        # Pinneado: el Dockerfile usa mcr…/playwright:v1.61.0-noble y los binarios
+                        # deben casar con la versión del paquete.
 
 # ── Utilidades ──
 python-dotenv

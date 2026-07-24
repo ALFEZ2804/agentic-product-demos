@@ -1,12 +1,14 @@
-# Herramientas que el LLM invoca durante la llamada para CONDUCIR el navegador y APRENDER en
-# vivo. Cada tool devuelve la percepción real de la vista (tabla en pantalla, campos de
-# formulario y árbol de accesibilidad) como resultado -> el contexto del LLM crece con lo que el
-# agente REALMENTE ve, no con texto pre-escrito. Eso es el "aprende y presenta a la vez" del enunciado, y hace la demo steerable
-# ("enséñame Analytics" -> el agente navega de verdad y narra lo que aparece).
+# Herramientas que el LLM invoca durante la llamada para CONDUCIR el navegador y APRENDER en vivo.
+# Cada tool devuelve la percepción real de la vista (tabla, campos de formulario y árbol de
+# accesibilidad) -> el contexto del LLM crece con lo que el agente REALMENTE ve, no con texto
+# pre-escrito. Eso hace la demo steerable ("enséñame Analytics" -> navega de verdad y narra).
 #
 # Reutilizan `LiveBrowser` (que a su vez reutiliza la percepción/actuación de engine/).
 # TODAS las acciones son SEGURAS/no destructivas: navegar, leer, teclear en buscadores. Nunca
 # se envían formularios ni se borran datos (instancias ajenas/compartidas).
+
+import asyncio
+import re
 
 from loguru import logger
 from pipecat.adapters.schemas.direct_function import tool_options
@@ -17,19 +19,23 @@ from .browser import LiveBrowser
 from .knowledge import KnowledgeState
 from .speech_gate import SpeechGate
 
-# Tope del contenido devuelto al LLM. Generoso a propósito: el agente debe ver la vista entera
-# para responder sobre cualquier detalle sin volver a mirar, y cabe porque `_denoise` quitó el
-# ruido. `to_prompt()` ya reparte por bloques, así que esto es solo la red final.
+# Tope del contenido devuelto al LLM. Generoso para que el agente vea la vista entera y responda
+# sobre cualquier detalle sin volver a mirar. En páginas densas recorta la cola del árbol de
+# accesibilidad, que va al final de `to_prompt()` y es lo menos valioso.
 _MAX = 9000
+
+_URL_EN_ERROR = re.compile(r"\b(?:https?|wss?)://\S+", re.IGNORECASE)
 
 
 def _breve(e: Exception) -> str:
-    """Primera línea del error, sin el volcado de locators de Playwright.
+    """Primera línea del error, sin el volcado de locators ni URLs.
 
-    Lo que devuelven las tools acaba en el contexto del modelo y de ahí puede salir por la voz:
-    un timeout de Playwright son treinta líneas de `waiting for locator(...)`.
+    Lo que devuelven las tools acaba en el contexto del modelo y de ahí puede salir por la voz.
+    Se recorta el volcado de Playwright, y se tachan las URLs: un `goto` a un host interno tras un
+    redirect deja la URL interna en el mensaje de error, y no queremos que se diga en voz alta.
     """
-    return str(e).split("\n")[0][:200] or type(e).__name__
+    linea = str(e).split("\n")[0][:200]
+    return _URL_EN_ERROR.sub("<url>", linea) or type(e).__name__
 
 
 def build_tools(
@@ -52,9 +58,13 @@ def build_tools(
         url = (params.arguments.get("url") or "").strip()
         if url and not url.startswith("http"):
             url = "https://" + url
+        # La carga+login arranca YA, en paralelo con el anuncio de apertura, para que el producto
+        # vaya apareciendo en la cámara MIENTRAS se habla en vez de dejar silencio después. A
+        # diferencia de navigate/click, en el primer open_url no hay vista previa que proteger.
+        abrir = asyncio.create_task(browser.open(url))
         try:
             await _await_speech()
-            view = await browser.open(url)
+            view = await abrir
             state.note_landing(view.url, view.title, view.to_prompt(), view.nav)
             menu = ", ".join(view.nav) or "(sin menú visible)"
             result = (
@@ -70,7 +80,14 @@ def build_tools(
                     " do NOT describe the login form as if it were the product."
                 )
         except Exception as e:  # noqa: BLE001
+            # El error completo al log (para diagnosticar); al modelo solo el motivo corto.
+            logger.exception("open_url({}) falló", url)
             result = f"I couldn't open {url}: {_breve(e)}. Tell the user honestly."
+        finally:
+            # Si la tool se cancela (timeout) a mitad, cancela la carga: awaitar una Task y ser
+            # cancelado NO la cancela, y seguiría viva reteniendo el _lock del navegador.
+            if not abrir.done():
+                abrir.cancel()
         await params.result_callback(result)
 
     @tool_options(cancel_on_interruption=False, timeout_secs=20)
@@ -80,6 +97,7 @@ def build_tools(
             state.current = view.title or state.current
             result = f"Current view ({view.title or '—'}):\n{view.to_prompt()[:_MAX]}"
         except Exception as e:  # noqa: BLE001
+            logger.exception("read_current_view falló")
             result = f"I couldn't read the current view: {_breve(e)}."
         await params.result_callback(result)
 
@@ -108,20 +126,23 @@ def build_tools(
         try:
             await _await_speech()
             view, changed = await browser.act("navigate", section)
-            # Solo se archiva lo confirmado: el aviso dura un turno, pero `KnowledgeState` es la
-            # memoria de toda la llamada y `add_section` deduplica, así que una vista equivocada
-            # guardada aquí ya no se corrige después. Tampoco se marca hueco: que la espera se
-            # agote no significa que la sección no exista, y el hueco sí quedaría para siempre.
-            if changed is False:
-                logger.info("navigate({}) no confirmó cambio de vista; no se archiva", section)
-            else:
+            # Solo se archiva lo CONFIRMADO (changed is True). El aviso dura un turno, pero
+            # `KnowledgeState` es la memoria de toda la llamada y `add_section` deduplica, así que
+            # una vista sin confirmar (False o None) guardada aquí ya no se corrige después. No se
+            # marca hueco: que la espera se agote no significa que la sección no exista.
+            if changed is True:
                 state.add_section(section, view.title, view.to_prompt())
+            else:
+                logger.info(
+                    "navigate({}) no confirmó cambio (changed={}); no se archiva", section, changed
+                )
             result = _flag(
                 f"Navigated to '{section}'. Now showing ({view.title or '—'}):\n"
                 f"{view.to_prompt()[:_MAX]}",
                 changed,
             )
         except Exception as e:  # noqa: BLE001
+            logger.exception("navigate({}) falló", section)
             state.mark_gap(section, "no alcanzable")
             result = (
                 f"I couldn't open '{section}': {_breve(e)}. Say so honestly, don't invent its"

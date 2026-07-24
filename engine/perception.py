@@ -1,6 +1,6 @@
-# Capa de PERCEPCIÓN compartida (batch y modo en vivo). Dada una página ya abierta,
-# construye el "conocimiento" de la vista actual leyendo el ÁRBOL DE ACCESIBILIDAD
-# (roles + nombres accesibles), no heurísticos de CSS/innerText frágiles.
+# Capa de PERCEPCIÓN del agente en vivo. Dada una página ya abierta, construye el "conocimiento"
+# de la vista actual leyendo el ÁRBOL DE ACCESIBILIDAD (roles + nombres accesibles), no
+# heurísticos de CSS/innerText frágiles.
 #
 # Por qué accesibilidad y no `<main>`/`<nav>` a pelo: las apps varían. El target real usa
 # `<nav>`+`<main>` con el menú en BOTONES; Mautic usa `<nav>` SIN `<main>` con el menú en
@@ -12,7 +12,6 @@
 # `locator.aria_snapshot()` (YAML). Y `aria_snapshot()` sobre un selector inexistente se
 # QUEDA COLGADO ~30 s: por eso siempre se comprueba `count()` antes de pedir el snapshot.
 
-import base64
 import contextlib
 import hashlib
 import json
@@ -46,11 +45,9 @@ _CONTENT_CANDIDATES = (
     ".page-content",
     "[role=region]",
 )
-# Chrome típico que NO es navegación real (logo, avatar/iniciales, salir...): se descarta
-# SOLO en el fallback sin landmark, donde no podemos apoyarnos en el `<nav>`.
-# Solo nombres concretos. Antes filtraba además cualquier palabra de 1-3 letras, y eso se llevaba
-# por delante secciones reales de un B2B (CRM, API, SEO, FAQ, Ads): desaparecían del menú, el
-# agente no podía navegar a ellas y ni siquiera constaban como pendientes.
+# Chrome que NO es navegación real (logo, avatar, salir...), descartado solo en el fallback sin
+# landmark. Solo nombres concretos: filtrar cualquier palabra de 1-3 letras se comía siglas de
+# sección reales de un B2B (CRM, API, SEO, FAQ, Ads) y el agente no podía ni verlas ni navegarlas.
 _CHROME_DENY = re.compile(
     r"^(log ?out|sign ?out|log ?in|sign ?in|profile|account|notifications?|search"
     r"|menu|toggle|options?|close|back|ok|x)$",
@@ -128,7 +125,12 @@ class ViewKnowledge:
     rows: list[list[str]] = field(default_factory=list)  # primeras filas de la tabla (datos)
     row_count: int = 0  # filas VISIBLES en esta página del listado (ojo: no es el total si pagina)
     rows_unreadable: bool = False  # hay filas pero no se pudieron leer (≠ tabla vacía)
-    shot: str | None = None  # captura JPEG base64 (contexto visual para el planner)
+
+    def __post_init__(self) -> None:
+        # "ilegible" y "tengo las filas" son excluyentes: si hay filas, no puede ser ilegible.
+        # Ancla la invariante en el tipo para que el agente no diga "no pude leer" con filas leídas.
+        if self.rows:
+            self.rows_unreadable = False
 
     @property
     def signature(self) -> str:
@@ -323,20 +325,8 @@ async def discover_nav(page) -> list[str]:
     return []
 
 
-# Captura la vista actual como JPEG base64 (contexto visual para el planner). Nunca lanza.
-async def _shot(page) -> str | None:
-    try:
-        buf = await page.screenshot(type="jpeg", quality=55)
-        return base64.b64encode(buf).decode()
-    except Exception:
-        return None
-
-
-# PERCEPCIÓN: lee la vista actual y devuelve su conocimiento. Es el primitivo que comparten el
-# explorador batch y el agente en vivo ("analiza y guarda la vista").
-async def read_view(
-    page, *, label: str = "(vista)", want_nav: bool = False, want_shot: bool = True
-) -> ViewKnowledge:
+# PERCEPCIÓN: lee la vista actual y devuelve su conocimiento ("analiza y guarda la vista").
+async def read_view(page, *, label: str = "(vista)", want_nav: bool = False) -> ViewKnowledge:
     region, _sel = await _content_region(page)
     raw = ""
     with contextlib.suppress(Exception):
@@ -369,7 +359,6 @@ async def read_view(
         log.warning("no se pudieron leer campos/tabla de %s: %s", page.url, e)
 
     nav = await discover_nav(page) if want_nav else []
-    shot = await _shot(page) if want_shot else None
 
     return ViewKnowledge(
         label=label,
@@ -382,7 +371,6 @@ async def read_view(
         rows=rows,
         row_count=row_count,
         rows_unreadable=unreadable,
-        shot=shot,
     )
 
 
@@ -404,12 +392,15 @@ async def wait_for_content_change(page, before: str | None, timeout: float = 400
         await page.wait_for_function(
             "(prev) => {"
             f" const cands = {json.dumps(list(_CONTENT_CANDIDATES))};"
-            # Primer nodo VISIBLE de cada selector, igual que `_content_region`. Con
-            # `querySelector` bastaba un modal oculto por delante para acabar vigilando `main`.
+            # Primer nodo VISIBLE de cada selector, igual que `_content_region`. Se comprueba
+            # `visibility` además de los rects: un elemento con `visibility:hidden` tiene rects pero
+            # Playwright lo da por oculto, así que sin esto el que espera y el que percibe divergen.
+            " const visible = (c) => c.getClientRects().length"
+            "   && getComputedStyle(c).visibility !== 'hidden';"
             " let el = null;"
             " for (const s of cands) {"
             "   for (const c of document.querySelectorAll(s)) {"
-            "     if (c.getClientRects().length) { el = c; break; } }"
+            "     if (visible(c)) { el = c; break; } }"
             "   if (el) break; }"
             " el = el || document.body;"
             " const t = (el.innerText || '').replace(/\\s+/g, ' ').trim();"

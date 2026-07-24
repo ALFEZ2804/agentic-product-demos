@@ -1,5 +1,5 @@
-# Agente Karumi EN VIVO: se une a una llamada (SmallWebRTC, embebido en el navegador) y demuestra
-# un producto que DESCUBRE en directo a partir de una URL, sin barras de carga previas. Pipeline
+# Agente Karumi EN VIVO: se une a una sala Daily (SmallWebRTC embebido queda como alternativa
+# solo-audio) y demuestra un producto que DESCUBRE en directo a partir de una URL. Pipeline
 # pipecat con barge-in (Silero VAD) y HERRAMIENTAS que conducen un navegador real (open_url /
 # navigate / click / type / read_current_view / whats_learned): el contexto del LLM crece con lo
 # que el agente REALMENTE ve.
@@ -89,6 +89,32 @@ def _deepgram_key() -> str:
     return os.environ.get("DEEPGRAM_API_KEY") or os.environ.get("DEEPGRAM_KEY") or ""
 
 
+_ELEVENLABS_DEFAULT = "eleven_flash_v2_5"  # el de menor latencia
+# Modelos válidos conocidos (instantánea; ElevenLabs añade más). La lista solo sirve para atajar
+# un typo, que dejaría al agente mudo en el WebSocket de la primera palabra.
+_ELEVENLABS_MODELS = frozenset(
+    {
+        _ELEVENLABS_DEFAULT,
+        "eleven_flash_v2",
+        "eleven_turbo_v2_5",
+        "eleven_turbo_v2",
+        "eleven_multilingual_v2",
+        "eleven_v3",
+    }
+)
+
+
+def _elevenlabs_model() -> str:
+    model = (os.environ.get("ELEVENLABS_MODEL") or "").strip()
+    if model in _ELEVENLABS_MODELS:
+        return model
+    if model:
+        logger.error(
+            "ELEVENLABS_MODEL='{}' no es un modelo conocido; se usa {}", model, _ELEVENLABS_DEFAULT
+        )
+    return _ELEVENLABS_DEFAULT
+
+
 def _auth_state() -> str | StorageState | None:
     # Sesión del navegador para el target con login (lo crea Alberto; ver HANDOFF).
     # En local es un fichero; en el deploy no lo hay (está en .gitignore y .dockerignore), así
@@ -149,6 +175,10 @@ SYSTEM_PROMPT = (
     " page load, so don't clip them to two words — but don't start describing the new view in them"
     " either, because you haven't seen it yet.\n"
     "- After moving, your NEXT turn describes what actually appeared. Never move twice in a row.\n"
+    "- OPENING the product takes a few seconds (it may sit behind a login you log into for them)."
+    " So when you first call open_url, your announcing turn must be a FULL, unhurried couple of"
+    " sentences — set the scene, say what you're pulling up and why it's worth their time — so your"
+    " voice carries them across that wait instead of leaving dead air on a blank or login screen.\n"
     "- Only describe what you actually see in tool results. NEVER invent features or numbers.\n"
     "- Demo environments run on sample data. Do NOT stop the demo to audit it: pausing to announce"
     " that a figure looks fake is not what this person came for, and it makes the product look"
@@ -268,10 +298,10 @@ async def run_bot(
         api_key=os.environ["ELEVENLABS_API_KEY"],
         settings=ElevenLabsTTSService.Settings(
             voice=os.environ.get("ELEVENLABS_VOICE_ID"),
-            # El modelo NO se estaba pasando en vivo (solo lo leía el batch), así que la llamada
-            # iba con el de por defecto. `flash` es el de menor latencia y aquí eso es justo lo
-            # que se oye: el hueco entre que la pantalla cambia y el agente empieza a narrarla.
-            model=os.environ.get("ELEVENLABS_MODEL", "eleven_flash_v2_5"),
+            # `flash` es el modelo de menor latencia, y aquí la latencia se oye. El modelo no se
+            # valida al crear el TTS: un nombre mal escrito falla en el WebSocket de la primera
+            # palabra y deja al agente mudo sin aviso, así que se acota a una lista conocida.
+            model=_elevenlabs_model(),
         ),
     )
     llm = AnthropicLLMService(
@@ -317,25 +347,21 @@ async def run_bot(
         observers=[],
     )
 
-    # En Daily estos eventos son POR PARTICIPANTE ("alias for on_participant_joined"), no por
-    # llamada. Sin contarlos, una segunda persona que entra a mitad de demo reinicia el saludo, y
-    # el primero que se va —o una reconexión— corta la llamada para todos. Se cuenta a mano en vez
-    # de usar `on_first_participant_joined` porque ese evento solo existe en Daily, no en
-    # SmallWebRTC.
-    presentes = 0
+    # La demo es de un solo usuario: la sala se crea y se embebe en su propia sesión, no se comparte
+    # un enlace. Basta saludar UNA vez (el flag lo evita si el evento de conexión se dispara dos
+    # veces sin desconexión de por medio) y parar cuando se va.
+    saludado = False
 
     @transport.event_handler("on_client_connected")
     async def _on_client_connected(_transport, _client):
-        # time-to-first-word: en cuanto entra el primero, arranca la conversación. Se usa el evento
-        # del transporte y no el handshake RTVI para que valga con nuestra página y con el cliente
-        # prebuilt. El navegador se pre-calienta en paralelo.
-        nonlocal presentes
-        presentes += 1
-        if presentes > 1:
-            logger.info("entra otro participante ({}); no se reinicia el saludo", presentes)
+        # time-to-first-word: en cuanto conecta, arranca la conversación. Se usa el evento del
+        # transporte y no el handshake RTVI para que valga con nuestra página y con el prebuilt.
+        nonlocal saludado
+        if saludado:
             return
-        logger.info("primer participante -> saludo inicial")
-        asyncio.create_task(browser.ensure_started())
+        saludado = True
+        logger.info("cliente conectado -> saludo inicial")
+        asyncio.create_task(browser.ensure_started())  # pre-calienta Chromium en paralelo
         await asyncio.sleep(0.4)  # deja asentar el audio del cliente antes de hablar
         context.add_message(
             {
@@ -347,14 +373,9 @@ async def run_bot(
 
     @transport.event_handler("on_client_disconnected")
     async def _on_client_disconnected(_transport, _client):
-        # Solo se para cuando no queda nadie. Cancelar el worker detiene el pipeline y el bucle de
-        # vídeo; el navegador lo cierra el finally de run_bot (close() es idempotente).
-        nonlocal presentes
-        presentes = max(0, presentes - 1)
-        if presentes:
-            logger.info("se va un participante, quedan {}: la demo sigue", presentes)
-            return
-        logger.info("no queda nadie en la sala -> parando")
+        # Cancelar el worker detiene el pipeline y el bucle de vídeo; el navegador lo cierra el
+        # finally de run_bot (close() es idempotente).
+        logger.info("cliente desconectado -> parando")
         await worker.cancel()
 
     runner = WorkerRunner(handle_sigint=False)

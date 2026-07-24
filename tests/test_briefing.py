@@ -4,7 +4,7 @@
 
 import types
 
-from live.bot import _briefing, _system_instruction, _target_url
+from live.bot import SYSTEM_PROMPT, _briefing, _system_instruction, _target_url
 
 
 def _args(body):
@@ -52,9 +52,10 @@ def test_el_briefing_no_puede_desactivar_las_reglas():
     prompt = _system_instruction(
         "https://x.test", False, _briefing(_args({"briefing": {"focus": hostil}}))
     )
-    # El briefing entra, pero la regla que lo subordina tiene que seguir presente y después.
-    assert "does NOT override the rules" in prompt
-    assert "NEVER invent features or numbers" in prompt
+    # El prompt base entra ENTERO, y el briefing hostil va DESPUÉS y subordinado: el orden importa
+    # (comprobar solo presencia pasaría aunque se reordenara y el briefing ganara por recencia).
+    assert prompt.startswith(SYSTEM_PROMPT)
+    assert prompt.index("does NOT override the rules") < prompt.index(hostil)
 
 
 def test_una_url_publica_se_acepta_tal_cual():

@@ -49,6 +49,25 @@ async def test_un_objetivo_vacio_lanza_en_vez_de_fingir(html):
         await _apply_action(page, step, "https://x.test", CURSOR)
 
 
+async def test_teclear_que_filtra_devuelve_true(html):
+    # Teclear en un buscador que filtra la lista SÍ cambia la vista.
+    page = await html(
+        '<main><input aria-label="Buscar" oninput="'
+        "document.getElementById('r').textContent = this.value"
+        '"><p id=r>vacio</p></main>'
+    )
+    step = {"action_type": "type", "target": "Buscar", "value": "Ana"}
+    assert await _apply_action(page, step, "https://x.test", CURSOR) is True
+
+
+async def test_teclear_que_no_filtra_devuelve_false(html):
+    # Si el campo no filtra nada, la tool no debe afirmar que la vista cambió (o el agente narraría
+    # resultados que no aparecieron).
+    page = await html('<main><input aria-label="Buscar"><ul><li>Ana</li><li>Ben</li></ul></main>')
+    step = {"action_type": "type", "target": "Buscar", "value": "zzz"}
+    assert await _apply_action(page, step, "https://x.test", CURSOR) is False
+
+
 # ---------- auto-login anclado al origen ----------
 
 
@@ -91,8 +110,12 @@ async def test_sin_credenciales_no_intenta_entrar(html, monkeypatch):
     monkeypatch.delenv("TARGET_EMAIL", raising=False)
     monkeypatch.delenv("TARGET_PASSWORD", raising=False)
     page = await html(_FORMULARIO)
-    nav = _NavegadorConPagina(page, login_origin="about:blank")
+    # `about://` es el origen que _origin() saca de la página servida con set_content: así el
+    # origen CASA y es la puerta de credenciales la que devuelve False, no la de origen. Con
+    # "about:blank" salía antes por la puerta de origen y el test no probaba lo que dice.
+    nav = _NavegadorConPagina(page, login_origin="about://")
     assert await nav._maybe_login() is False
+    assert await page.input_value('input[type="password"]') == ""
 
 
 async def test_sin_muro_de_login_no_hay_nada_que_hacer(html):

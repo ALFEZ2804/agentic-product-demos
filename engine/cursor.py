@@ -28,7 +28,7 @@ async def resolve_label(page, label):
         try:
             loc = get()
             n = await loc.count()
-            for i in range(min(n, 6)):
+            for i in range(min(n, 6)):  # tope para no barrer listas enormes de homónimos
                 item = loc.nth(i)
                 try:
                     if await item.is_visible():
