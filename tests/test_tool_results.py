@@ -118,6 +118,19 @@ async def test_los_errores_crudos_no_viajan_hacia_la_voz():
     assert "locator(" not in params.resultado
 
 
+async def test_las_urls_internas_no_viajan_hacia_la_voz():
+    # Mismo threat model que safety pero por otra vía: si un goto a un host interno tras un redirect
+    # deja la URL en el mensaje de error, `_breve` la tacha para que no se diga en voz alta.
+    class _Rompe(_BrowserFalso):
+        async def act(self, *a, **k):
+            raise RuntimeError("net::ERR_FAILED navegando a https://10.0.0.5/internal/admin")
+
+    params = _Params(section="Metrics")
+    await _tool("navigate", _Rompe(_vista(), None))(params)
+    assert "10.0.0.5" not in params.resultado
+    assert "<url>" in params.resultado
+
+
 async def test_la_tabla_vacia_no_se_confunde_con_la_ilegible():
     vacia = _vista(columns=["Name"], rows=[], row_count=0).to_prompt()
     ilegible = _vista(columns=["Name"], rows=[], row_count=8, rows_unreadable=True).to_prompt()

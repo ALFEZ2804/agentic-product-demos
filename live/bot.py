@@ -293,7 +293,14 @@ async def run_bot(
     )
     state = KnowledgeState()
 
-    stt = DeepgramSTTService(api_key=_deepgram_key())
+    # Multi-idioma: `multi` transcribe y detecta español e inglés en el mismo stream
+    # (code-switching) sobre el modelo por defecto nova-3-general. El system prompt ya pide
+    # "mirror the user's language", y el TTS (flash v2.5) y Claude son multilingües: esto cierra
+    # la única pieza que faltaba (el STT iba solo en inglés).
+    stt = DeepgramSTTService(
+        api_key=_deepgram_key(),
+        settings=DeepgramSTTService.Settings(language="multi"),
+    )
     tts = ElevenLabsTTSService(
         api_key=os.environ["ELEVENLABS_API_KEY"],
         settings=ElevenLabsTTSService.Settings(

@@ -13,7 +13,6 @@
 # QUEDA COLGADO ~30 s: por eso siempre se comprueba `count()` antes de pedir el snapshot.
 
 import contextlib
-import hashlib
 import json
 import logging
 import re
@@ -107,10 +106,6 @@ def _unescape(text: str) -> str:
     return _clean(text.replace('\\"', '"').replace("\\\\", "\\"))
 
 
-def _hash(text: str) -> str:
-    return hashlib.md5((text or "").encode("utf-8", "ignore")).hexdigest()[:16]
-
-
 @dataclass(slots=True)
 class ViewKnowledge:
     """Inventario consultable de UNA vista: lo que un agente percibe y puede accionar."""
@@ -131,14 +126,6 @@ class ViewKnowledge:
         # Ancla la invariante en el tipo para que el agente no diga "no pude leer" con filas leídas.
         if self.rows:
             self.rows_unreadable = False
-
-    @property
-    def signature(self) -> str:
-        # IDENTIDAD de vista para deduplicar: ruta + fragmento + título + hash del contenido.
-        # El hash del aria_snapshot incluye el TEXTO del cuerpo (no solo botones), así que dos
-        # secciones distintas con botones parecidos NO colisionan (arregla el dedup pobre previo).
-        p = urlparse(self.url)
-        return f"{p.path}#{p.fragment}|{self.title}|{_hash(self.content)}"
 
     # En INGLÉS, igual que el system prompt: esto entra entero en el contexto del modelo, y
     # mezclarle español mientras se le pide que hable el idioma del cliente lo empuja a cambiar
@@ -332,7 +319,7 @@ async def read_view(page, *, label: str = "(vista)", want_nav: bool = False) -> 
     with contextlib.suppress(Exception):
         raw = await region.aria_snapshot()
     # `_denoise` queda fuera del suppress: es transformación pura, y tragarse un fallo suyo dejaría
-    # `content` vacío, lo que colapsa `signature` y hace que dos vistas distintas se deduplican.
+    # `content` vacío, y una vista sin contenido se percibe como una pantalla en blanco.
     content = _denoise(raw)
 
     # Título: primer heading del contenido; si no hay, el <title> de la página.

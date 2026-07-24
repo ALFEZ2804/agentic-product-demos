@@ -22,7 +22,6 @@ class KnowledgeState:
     nav_labels: list[str] = field(default_factory=list)
     sections: list[Section] = field(default_factory=list)
     current: str | None = None  # etiqueta/título de la vista en pantalla ahora
-    notes: list[str] = field(default_factory=list)
 
     def note_landing(self, url: str, title: str, content: str, nav: list[str]) -> None:
         self.url = url

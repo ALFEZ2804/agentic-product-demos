@@ -1,129 +1,191 @@
-# demo-pilot
+# demo-pilot — contexto del proyecto
 
-Agente de voz que se mete en una videollamada, recibe la URL de una web tipo dashboard o CRM, y
-la va enseñando en directo: la navega y la cuenta con voz mientras la aprende, y se le puede
-interrumpir para preguntarle. La pantalla del navegador se ve como su cámara.
+Agente de voz que, dada la URL de una web tipo dashboard/CRM, se une a una llamada,
+**aprende el producto en tiempo real** navegándolo y hace una **demo en vivo narrada**
+con barge-in. Frontend embebido en el propio navegador.
 
-Es la prueba técnica de Karumi (rol "AI/ML Applied Engineer").
+Es la prueba técnica de Karumi (rol "AI/ML Applied Engineer"). El stack está elegido
+para alinear con lo que la oferta requiere.
 
-## Para qué sirve y para qué no
+## Alcance (deliberadamente acotado)
 
-Va bien con webs de HTML estándar: paneles de admin de software de negocio (CRM, marketing
-automation, helpdesk, BI...) y landings. Esa familia comparte estructura —sidebar, listas y
-tablas, formularios CRUD— y se lee limpia por el árbol de accesibilidad. No es un browser-agent
-para cualquier URL: las apps con anti-bot, login social o captcha, o las interfaces muy dinámicas
-tipo canvas se le atragantan.
-
-El target de la prueba es `https://metric-master-suite505.apps.rebolt.ai/` (una SPA de React con
-login de email y contraseña). Para reventar la lectura de tablas hay un Mautic abierto en
-`https://mautic-demo-cbdg.onrender.com`.
+- Objetivo: **"webs tipo Mautic"** — paneles de administración de software de negocio
+  open-source (CRM, marketing automation, helpdesk, BI, ERP...), **accesibles**: sin login
+  fuerte, sin anti-bot, sin ToS bloqueante. NO web arbitraria (eso sería un browser-agent
+  genérico, frágil e inviable en vivo).
+- Por qué funciona: esa familia comparte patrones (sidebar, vistas de lista/tabla,
+  formularios CRUD, dropdowns) y es HTML estándar.
+- Target real de la prueba: `https://metric-master-suite505.apps.rebolt.ai/` (SPA React, login
+  email+password).
 
 ## Stack
 
-Python 3.12 async, entorno en `.venv`. La voz es pipecat 1.5: Deepgram para el STT, Anthropic
-para el LLM, ElevenLabs para el TTS y Silero para el barge-in. Va pinneado porque la API de
-pipecat se mueve entre versiones.
+- **Lenguaje:** Python 3.12, async. Entorno en `.venv` (pip + `requirements.txt`).
+- **Voz:** pipecat 1.5 — STT **Deepgram** · LLM **Anthropic** · TTS **ElevenLabs** ·
+  VAD **Silero** (barge-in). Pinneado: la API de pipecat se mueve entre versiones.
+- **Transporte:** **Daily** (sala de vídeo real por enlace, requiere `DAILY_API_KEY`) es la
+  ruta principal; la pantalla del agente se publica como su CÁMARA. SmallWebRTC embebido queda
+  como alternativa sin cuenta externa (sin vídeo).
+- **Navegador:** Playwright self-hosted (Chromium). Decisión frente a Browserbase:
+  control total y sin coste por uso; el precio es montar nosotros streaming y concurrencia.
+- **Servidor:** FastAPI + uvicorn (los trae el runner de pipecat; `live/frontend.py` sirve la web).
+- **Deploy:** proceso con estado (mantiene navegadores vivos) → **Railway**, con Docker sobre
+  la imagen oficial `mcr.microsoft.com/playwright/python` (trae Chromium + libs).
+  **No Vercel**, no serverless.
+  - Proyecto `product-demo-agent`, servicio `demo-pilot` → https://demo-pilot-production.up.railway.app
+  - **Auto-deploy activo**: cada push a `main` construye y despliega. No hace falta la CLI.
+  - El tag de la imagen base debe seguir a la versión de `playwright` en `requirements.txt`.
+  - `--host 0.0.0.0` es obligatorio en el `CMD`: el runner de pipecat escucha en localhost por
+    defecto y el contenedor daría 502 con el build en verde.
+  - Secretos por variables de entorno en Railway (nunca en la imagen): las de `.env.example`
+    menos `PORT`, que lo inyecta la plataforma. `auth_state.json` viaja como `AUTH_STATE_B64`.
 
-El transporte principal es Daily —una sala de vídeo de verdad, hace falta `DAILY_API_KEY`— y es
-donde la pantalla del agente sale como su cámara. SmallWebRTC queda como alternativa sin cuenta,
-pero solo con audio.
+Hardening ya hecho (todo salió de una revisión en frío que encontró los tres agujeros):
+- **Código de acceso por ALLOWLIST** (`DEMO_ACCESS_CODE`, **solo** cabecera `X-Demo-Code`; se
+  quitó `?code=` porque uvicorn escribe la query entera en su access log).
+  Solo son públicas `PUBLIC_PATHS` (`/`, `/live`, `/config`, `/favicon.ico`); el resto exige código. Es un
+  middleware **ASGI puro**, no `BaseHTTPMiddleware`: ese solo ve scopes `http` y dejaría los
+  websockets del runner sin proteger. Ojo al tocarlo: filtrar por "las rutas que sé que cuestan
+  dinero" ya dejó `/api/offer` abierto una vez, y ese endpoint arranca el bot entero.
+  Sin la variable el servidor arranca ABIERTO y lo avisa por log.
+- **Guard de RED en el navegador** (`LiveBrowser._guard_request`, un `context.route("**/*")`
+  que aplica `is_safe_target` de `live/safety.py`). Es la barrera buena: por ahí pasa TODA
+  petición —`open_url`, `navigate`, un `<a>` clicado, una redirección— y ve la URL ya
+  normalizada por Chromium, así que atrapa disfraces (`2130706433`, `127。0。0。1`,
+  `spam.localhost`) sin tener que conocerlos. **Lección: filtrar en las funciones de entrada no
+  funciona.** Se intentó dos veces y las dos se coló otra puerta (`/api/offer` junto a `/start`,
+  `navigate` junto a `open`). Si añades un camino nuevo al navegador, no hace falta acordarse
+  de filtrarlo: ya pasa por aquí.
+- **Auto-login anclado al origen y FAIL-CLOSED** (`LiveBrowser.login_origin`, de
+  `LIVE_TARGET_URL`). Sin esa variable no se autocompleta NUNCA — antes la comprobación entera
+  se saltaba cuando estaba vacía, que es una configuración documentada como válida. El origen se
+  revalida justo antes de teclear y otra vez antes de enviar: hay ~1,5s de hueco resolviendo el
+  campo, y una página que redirija en esa ventana se llevaba las credenciales (demostrado 4/4).
+- **Secretos tachados en los logs** (`_install_log_redaction` en `bot.py`): el SDK de Deepgram
+  vuelca sus cabeceras —con la API key— en cada reconexión.
+- **Briefing del host acotado** (`_briefing` en `bot.py`): los seis campos de la landing entran en
+  el system prompt, así que son texto de fuera. Se acotan por campo y en total, se descartan las
+  claves que no estén en el contrato, y se inyectan DESPUÉS de las reglas con un preámbulo que
+  dice que no las anulan. El riesgo realista no es un atacante externo sino el propio host
+  pidiéndole al agente que afirme algo falso al cliente.
 
-El navegador es Playwright self-hosted (Chromium), no Browserbase: más control y sin coste por
-uso, a cambio de montarnos el streaming nosotros. La landing y el guard de acceso los sirve
-FastAPI + uvicorn, que ya vienen con el runner de pipecat.
+Contexto de origen: es el sucesor en ambición de `karumi-voice-demo` (guion FIJO escrito a
+mano → guion DINÁMICO sobre apps que el agente no conoce). De ahí se portó la capa de voz.
 
-El deploy es Railway, con Docker sobre la imagen `mcr.microsoft.com/playwright/python` (trae
-Chromium y sus librerías). Nada de Vercel ni serverless: es un proceso con estado que mantiene
-navegadores vivos. Cada push a `main` despliega solo. Tres cosas que respetar:
+## Comandos
 
-- El tag de la imagen base tiene que seguir a la versión de `playwright` en `requirements.txt`.
-- El `CMD` necesita `--host 0.0.0.0`, o el runner escucha en localhost y el contenedor da 502 con
-  el build en verde.
-- Los secretos van como variables de entorno de Railway, nunca en la imagen: las de `.env.example`
-  menos `PORT` (lo pone la plataforma). La sesión del target viaja en `AUTH_STATE_B64`.
+```bash
+.venv/bin/python -m live.bot --port 3000                       # agente de voz → localhost:3000
+.venv/bin/python -m playwright install chromium                # setup inicial
+.venv/bin/python -m pytest                                     # tests (105, offline)
+.venv/bin/ruff check . && .venv/bin/ruff format .              # lint + formato
+.venv/bin/mypy --ignore-missing-imports engine live           # tipos
+```
 
-## Seguridad (lo que ya está cerrado)
+Claves en `.env` (ver `.env.example`): `ANTHROPIC_API_KEY`, `DEEPGRAM_KEY`,
+`ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `DAILY_API_KEY` (sala Daily), y opcionales
+`DEMO_ACCESS_CODE` (código de acceso; sin él el servidor queda abierto), `LIVE_TARGET_URL`
+(URL a demostrar), `TARGET_EMAIL`/`TARGET_PASSWORD` (auto-login del target) y `AUTH_STATE_B64`
+(sesión pre-autenticada para el deploy). `PORT` lo inyecta Railway: no lo definas tú.
 
-- **Código de acceso.** `DEMO_ACCESS_CODE`, solo por la cabecera `X-Demo-Code` (nada de `?code=`,
-  que uvicorn escribiría entera en su access log). Públicas solo `/`, `/live`, `/config` y
-  `/favicon.ico`; el resto pide código. Es middleware ASGI puro, no `BaseHTTPMiddleware`, para que
-  cubra también los websockets. Sin la variable el servidor arranca abierto y lo avisa por log.
-- **Filtro de URLs en la red.** `LiveBrowser._guard_request` mete un `context.route("**/*")` que
-  pasa cada petición por `is_safe_target`. Por ahí va todo —`open_url`, `navigate`, un enlace
-  clicado, una redirección— con la URL ya normalizada por Chromium, así que pilla los disfraces
-  (`2130706433`, `127。0。0。1`, `spam.localhost`) sin conocerlos de antemano. Filtrar en cada
-  función de entrada no valió: se coló otra puerta las dos veces que se intentó. Si añades un
-  camino nuevo al navegador, no hace falta acordarse: ya pasa por aquí.
-- **Auto-login anclado al origen.** Solo se autocompletan `TARGET_EMAIL`/`TARGET_PASSWORD` en el
-  origen de `LIVE_TARGET_URL`, y si esa variable está vacía no se rellena nada. El origen se
-  revalida justo antes de teclear y otra vez antes de enviar: en el hueco de resolver el campo la
-  página puede redirigir y llevarse las credenciales.
-- **Secretos tachados en los logs.** El SDK de Deepgram vuelca sus cabeceras —con la API key— en
-  cada reconexión; `_install_log_redaction` en `bot.py` las tacha.
-- **Briefing acotado.** Los seis campos del briefing de la landing entran en el system prompt, o
-  sea que son texto de fuera. Se limitan por campo y en total, se descartan las claves que no
-  tocan, y van después de las reglas con un aviso de que no las anulan. El riesgo real no es un
-  atacante externo, es el propio host pidiéndole al agente que le mienta al cliente.
+## Mapa de archivos
 
-## Los ficheros
+**`engine/`** — motor de percepción/actuación del navegador que usa el agente en vivo
+(`live/browser.py` importa `cursor`, `executor`, `explorer` y `perception`):
+- `perception.py` — lee la vista: árbol de accesibilidad ya limpiado (sin `/url:` y con el
+  subárbol de las tablas colapsado) + tabla y campos de formulario extraídos como DATOS
+  (`columns`, `rows`, `row_count`, `rows_unreadable`). El orden de `to_prompt()` es deliberado:
+  los datos duros van antes del árbol porque quien llama recorta por longitud.
+- `executor.py` — `_apply_action`: traduce una acción a Playwright y espera al cambio de vista.
+- `explorer.py` — `render_html`: abre una URL y espera a que el JS pinte contenido real.
+- `cursor.py` — cursor human-like (se ve el ratón en el vídeo del bot).
 
-`engine/` es el motor del navegador que usa el agente:
+**`live/`** — agente de voz en vivo (la pata que puntúa):
+- `bot.py` — pipeline pipecat (STT→LLM→TTS) sobre Daily/SmallWebRTC con barge-in; en Daily
+  publica la pantalla del navegador como vídeo. `python -m live.bot --port 3000`.
+- `browser.py` — `LiveBrowser`: posee la página Playwright; abrir/leer/navegar/click/type.
+- `tools.py` — herramientas del LLM (`open_url`, `navigate`, `click`, `type_text`,
+  `read_current_view`, `whats_learned`) que conducen el navegador y devuelven lo que se ve.
+- `knowledge.py` — `KnowledgeState`: conocimiento que CRECE durante la llamada.
+- `safety.py` — `is_safe_target`: filtro best-effort de URLs. Se aplica como guard de red
+  (`context.route` en `browser.py`). No es hermético (ver "Hardening ya hecho" arriba).
+- `video.py` — `BrowserVideoTrack`: publica la pantalla del navegador como cámara del bot (Daily).
+- `speech_gate.py` — `SpeechGate`: observa cuándo habla el bot; los tools esperan a que termine el
+  TURNO (no la frase: el TTS marca fin por segmento) antes de mover la página. Solo con vídeo. No
+  es preconocimiento ni barra de carga: la espera va llena por el anuncio.
+- `frontend.py` + `static/live.html` — la web del producto (`/`): caja de URL + briefing opcional
+  de seis campos → crea la sala Daily (`/start`) y embebe la videollamada.
 
-- `perception.py` — lee la vista. Limpia el árbol de accesibilidad y saca la tabla y los campos
-  como datos (`columns`, `rows`, `row_count`, `rows_unreadable`). En `to_prompt()` los datos van
-  antes que el árbol a propósito, porque quien llama recorta por longitud.
-- `executor.py` — `_apply_action`: traduce una acción a Playwright y espera a que la vista cambie.
-- `explorer.py` — `render_html`: abre una URL y espera a que el JS pinte contenido.
-- `cursor.py` — el cursor human-like que se ve moverse en el vídeo del bot.
+**`tests/`** — 105 tests, offline y deterministas (Playwright con `set_content`, sin red).
 
-`live/` es el agente de voz:
+## Flujo de trabajo obligatorio
 
-- `bot.py` — el pipeline de pipecat (STT→LLM→TTS) y el arranque de la llamada. Es el
-  `python -m live.bot`.
-- `browser.py` — `LiveBrowser`: la página de Playwright, el auto-login, y abrir/leer/actuar.
-- `tools.py` — las herramientas del LLM: `open_url`, `navigate`, `click`, `type_text`,
-  `read_current_view`, `whats_learned`.
-- `knowledge.py` — `KnowledgeState`, la memoria de la llamada.
-- `safety.py` — `is_safe_target`.
-- `video.py` — publica la pantalla del navegador como la cámara del bot.
-- `speech_gate.py` — retiene el cambio de pantalla hasta que el agente termina de hablar, para que
-  el vídeo no se adelante a la voz.
-- `frontend.py` + `static/live.html` — la landing y el guard de acceso.
+No son opcionales ni hace falta que Alberto los pida.
 
-`tests/` — 105 tests, offline y deterministas (Playwright con `set_content`, sin red).
+### 1. Antes de escribir código — planificar
+Si el cambio toca más de un fichero o introduce un concepto nuevo, entra en modo plan
+(`EnterPlanMode`) o lanza el agente `Plan` antes de editar. Fixes obvios de una línea:
+directos, sin ceremonia.
 
-## Cómo trabajar en esto
+### 2. Antes de implementar una utilidad — comprobar que no existe ya
+Antes de escribir retries, backoff, parseo, validación o manejo de concurrencia: aplica
+la skill `managing-dependencies`. Orden: ¿stdlib? → ¿coste transitivo? → ¿paquete más
+pequeño? → ¿20-50 líneas inline?
 
-Planifica antes de tocar si el cambio pasa de un fichero. Antes de escribir una utilidad genérica
-(retries, parseo, concurrencia) mira si ya existe un paquete; aquí en concreto `tenacity` para los
-retries de LLM/STT/TTS y `asyncio.Semaphore` contra el rate limit. La API de pipecat está pinneada
-a 1.5, así que su documentación mírala con context7, no de memoria.
+En este proyecto concretamente: **`tenacity` para retries** (las llamadas a LLM/STT/TTS y
+Playwright fallan de forma intermitente — no escribas el bucle a mano) y
+**`asyncio.Semaphore`** para limitar concurrencia contra APIs con rate limit.
 
-Al escribir: nada de I/O bloqueante en el path async, timeout en todos los `await` (una demo de
-voz no puede colgarse en silencio), deja propagar `CancelledError` (el barge-in cancela tareas), y
-nada de `except: pass` —un timeout tragado acaba siendo una demo que narra cosas falsas.
+La API de pipecat cambia entre versiones y está pinneada a 1.5.0: **consulta la
+documentación real con `context7` antes de usar cualquier símbolo suyo**, no la recordada.
 
-Antes de commit: `ruff check .` y `mypy --ignore-missing-imports engine live` limpios (con `mypy .`
-a secas engancha `save_auth.py`, que está gitignoreado), los tests en verde, y una revisión del
-diff en frío. Si moviste ficheros o cambiaste el stack, actualiza este fichero en el mismo commit.
-Y pregunta siempre antes de hacer commit y antes de push.
+### 3. Al escribir — el estándar de calidad
+Aplica la skill **`python-clean-async`**. Lo que más muerde aquí:
+- Nada de I/O bloqueante en el path async (`asyncio.to_thread` para lo que bloquee).
+- **Timeouts en todo** (`asyncio.wait_for`): una demo de voz no puede colgarse en silencio.
+- La cancelación es normal — el barge-in cancela tareas. Limpia en `finally` y deja
+  propagar `asyncio.CancelledError`.
+- Nada de `except Exception: pass`. Un timeout tragado en el explorer se convierte en una
+  demo que narra cosas falsas.
+- `async with` para contextos de navegador, clientes HTTP y streams de audio.
 
-## Detalles que ya han costado tiempo
+### 4. Antes de cada commit — revisión con contexto frío
+- Lanza `/review-pr` sobre el `git diff`. Funciona sin PR de GitHub.
+- Obligatorios: `silent-failure-hunter` y `code-reviewer`. Si tocaste tipos o tests,
+  añade `type-design-analyzer` y `pr-test-analyzer`.
+- `.venv/bin/ruff check .` y `.venv/bin/mypy --ignore-missing-imports engine live` limpios
+  (`mypy .` engancha `save_auth.py`, que es un script auxiliar gitignoreado y da 44 errores).
+- Si algo "debería funcionar y no funciona", usa `fresh-eyes-review` en vez de seguir
+  dando vueltas: la sesión que escribió el código no puede verlo con objetividad.
+- **Si el cambio movió ficheros, cambió el stack, añadió comandos o dejó código muerto:
+  actualiza este CLAUDE.md en el MISMO commit.** Este fichero ya se quedó una vez en la
+  etapa Node mientras el proyecto era Python; no debe repetirse. Especialmente al cerrar
+  el port (borrar los `.js`) y al terminar cada fase.
+- **Pregunta siempre antes de `git commit` y antes de `git push`.** Sin excepción.
 
-- Filtrar el ruido del DOM es media batalla: un día un modal de ayuda metió columnas falsas y
-  confundió al modelo hasta que se filtró.
-- Las acciones son no destructivas: nunca enviar formularios, borrar datos ni mandar correos (son
-  instancias ajenas). Está en el `SYSTEM_PROMPT` de `bot.py`. La única excepción es el auto-login.
-- En los `<select>`, quédate con el `value` del `<option>`, no con el texto visible: es lo que
-  Playwright necesita para seleccionar de verdad.
-- `engine/cursor.js` y `engine/reveal.js` parecen restos pero están vivos: `cursor.py` los lee al
-  importar. Borrarlos rompe el import de `engine`, y con él `live/`.
-- `ruff.toml` ignora `E501` en `perception.py` y `live/tools.py` (JS embebido y prompts largos). A
-  propósito.
+## Gotchas (esto ya ha costado tiempo antes)
 
-## Lo que queda
+- **La serialización es la palanca de calidad.** Filtrar el ruido del DOM importa: en un
+  spike, un modal de ayuda metió columnas falsas y confundió a Claude hasta que se filtró.
+- **Acciones seguras por defecto:** NUNCA enviar formularios, borrar datos ni mandar emails
+  (son instancias compartidas/ajenas). Está fijado en el `SYSTEM_PROMPT` de `live/bot.py`.
+- En los `<select>`, capturar el atributo **`value`** del `<option>`, no solo el texto
+  visible: es lo que Playwright necesita para seleccionar de verdad.
+- **`engine/cursor.js` y `engine/reveal.js` SÍ están vivos.** Parecen restos de la etapa Node,
+  pero `engine/cursor.py` los lee EN TIEMPO DE IMPORT (`CURSOR_SCRIPT`, `_REVEAL_JS`): se
+  inyectan con `add_init_script`/`evaluate`. Borrarlos rompe el import de `engine` (y con él `live/`).
+- `ruff.toml` ignora `E501` en los ficheros con JS embebido y prompts largos
+  (`perception.py`, `live/tools.py`). Es deliberado.
+- **Los tests van en `tests/`** (`pytest`, config en `pytest.ini`, herramientas en
+  `requirements-dev.txt`). Criterio: se testea lo determinista y de fallo SILENCIOSO, porque aquí
+  un fallo de percepción no revienta, sale por la voz como una afirmación falsa. Playwright contra
+  HTML servido con `set_content`: determinista y sin red. El comportamiento del modelo no se
+  testea con pytest — eso son evals y están fuera de alcance.
 
-El hardening está hecho. Falta lo de escala, que para la demo no hace falta: un límite de sesiones
-concurrentes (ahora cada llamada abre su propio Chromium sin tope, y varias a la vez tumbarían el
-contenedor por memoria) y salas Daily privadas con token (hoy la sala es pública, quien tenga el
-enlace entra — sobra para una demo de un solo usuario).
+## Estado y plan
+
+El agente está completo end-to-end: voz con barge-in, conducción del navegador, aprendizaje
+en vivo del producto y pantalla embebida como cámara en la sala Daily. El hardening —código
+de acceso, filtro de URLs y anclaje del auto-login— pasó una revisión en frío (ver "Hardening
+ya hecho" arriba). El único límite conocido es la escala: falta un pool que limite las sesiones
+concurrentes, fuera del alcance de una demo de un usuario.

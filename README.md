@@ -5,14 +5,15 @@ Un agente de **voz** que se une a una llamada (WebRTC embebido en el navegador),
 hablar de inmediato y descubre la web sobre la marcha, conduciendo un navegador real y narrando
 lo que ve. Se le puede **interrumpir** y pedir "enséñame Analytics" y navega de verdad.
 
-Prueba técnica de AI Engineer (Karumi / Rebolt). Stack: **pipecat** (voz) + **Daily**
+Prueba técnica de AI Engineer (Karumi). Stack: **pipecat** (voz) + **Daily**
 (sala de vídeo real por enlace; SmallWebRTC embebido como alternativa sin cuenta) + Deepgram
 (STT) + Claude (LLM) + ElevenLabs (TTS) + Playwright (percepción/conducción del navegador por
 árbol de accesibilidad).
 
-**Alcance (honesto).** Está pensado para web apps de HTML estándar —dashboards, CRMs, paneles de
-admin— y landing/marketing pages, que es la familia que comparte patrones estables (sidebar,
-listas/tablas, formularios) y se percibe bien por el árbol de accesibilidad. El login por
+**Alcance.** Está pensado para web apps de HTML estándar —dashboards, CRMs y paneles de
+admin de software de negocio (marketing automation tipo Mautic, helpdesk, BI...)—, que comparten
+patrones estables (sidebar, listas/tablas, formularios) y se perciben bien por el árbol de
+accesibilidad. El login por
 email+password lo resuelve la fontanería. **No** es un browser-agent genérico para cualquier URL:
 apps con anti-bot, login social/OAuth o captcha, y UIs muy dinámicas tipo canvas quedan fuera y
 pueden fallar en vivo.
@@ -22,10 +23,15 @@ montar el entorno y las claves. Puede pedir un código de acceso.
 
 ## Requisitos
 
-- Python 3.12, un navegador Chromium de Playwright, y claves de API (Anthropic, Deepgram, ElevenLabs).
+- Python 3.12 y un navegador Chromium de Playwright (ambos los prepara el Setup; las librerías de
+  `requirements.txt` también, no hace falta instalarlas a mano).
+- Claves de API: Anthropic (LLM), Deepgram (STT), ElevenLabs (TTS) y Daily (la sala de vídeo del
+  modo principal; cuenta gratuita en daily.co).
 - Micrófono en el navegador para hablar con el agente.
 
 ## Setup
+
+**Linux / Mac / WSL:**
 
 ```bash
 python3 -m venv .venv
@@ -34,13 +40,38 @@ python3 -m venv .venv
 cp .env.example .env    # copia la plantilla VACÍA; luego rellena tus claves (no van en el repo)
 ```
 
-Playwright descarga su propio Chromium (~150 MB), no usa el Chrome del sistema; en Mac/Windows va
-sin más. Las claves de API son tuyas y se ponen en el `.env` local — el repo no las trae.
-`.env.example` documenta todas; la de Deepgram vale como `DEEPGRAM_KEY` o `DEEPGRAM_API_KEY`.
-`LIVE_TARGET_URL` (opcional) es la URL **por defecto**: se usa cuando la landing no manda otra, y
-el agente decide en qué momento de la conversación abrirla.
+**Windows (PowerShell):**
 
-## Ejecutar el agente EN VIVO (principal)
+```powershell
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python -m playwright install chromium
+copy .env.example .env
+```
+
+Playwright descarga su propio Chromium (~150 MB), no usa el Chrome del sistema. Las claves de API
+son tuyas y se ponen en el `.env` local — el repo no las trae. `.env.example` documenta todas; la
+de Deepgram vale como `DEEPGRAM_KEY` o `DEEPGRAM_API_KEY`. `LIVE_TARGET_URL` (opcional) es la URL
+**por defecto**: se usa cuando la landing no manda otra, y el agente decide en qué momento de la
+conversación abrirla.
+
+### Conseguir las claves de API
+
+Cada una se saca de su propio panel. Todas tienen plan gratuito para probar salvo Anthropic, que
+va por crédito prepago. Pega cada valor en el `.env`:
+
+- **Anthropic** — `ANTHROPIC_API_KEY`. En https://console.anthropic.com → *Settings → API Keys →
+  Create Key*. Ojo: la API se paga con crédito prepago (menú *Billing*) y es aparte de la
+  suscripción de Claude.ai; tener Claude Pro no da acceso a la API.
+- **Deepgram** (voz→texto) — `DEEPGRAM_KEY`. En https://console.deepgram.com; al registrarte
+  regala crédito gratis. *API Keys → Create a New API Key*.
+- **ElevenLabs** (texto→voz) — `ELEVENLABS_API_KEY` y `ELEVENLABS_VOICE_ID`. En
+  https://elevenlabs.io, tu avatar (arriba a la derecha) → *API Keys* para la clave. El `VOICE_ID`
+  lo copias de una voz en *Voices* (menú "⋮" de la voz → *Copy Voice ID*).
+- **Daily** (sala de vídeo) — `DAILY_API_KEY`. En https://dashboard.daily.co → *Developers → API
+  key*. El plan gratuito sobra para la demo.
+
+## Ejecutar el agente EN VIVO.
 
 ```bash
 .venv/bin/python -m live.bot --port 3000
@@ -86,9 +117,11 @@ Las claves van como variables de entorno del servicio (las de `.env.example`), *
 imagen** — `.dockerignore` excluye `.env` y `auth_state.json`. Avisos:
 
 - **No definas `PORT`** en Railway: lo inyecta la plataforma y el `CMD` lo lee de ahí.
-- **`DEMO_ACCESS_CODE`**: protege todo salvo la propia página. `/start`, `/api/offer` y los
-  websockets arrancan el bot, así que sin código cualquiera con la URL consume Daily, Anthropic,
-  Deepgram y ElevenLabs contra tus claves. La web pide el código solo si el servidor lo exige.
+- **`DEMO_ACCESS_CODE`**: protege todo salvo la propia página; `/start`, `/api/offer` y los
+  websockets arrancan el bot. **Si no defines esta variable**, el servidor arranca abierto:
+  cualquiera con la URL crea salas Daily y quema Anthropic, Deepgram y ElevenLabs contra tus
+  claves. Con ella puesta, esos endpoints exigen el código (cabecera `X-Demo-Code`) y quien no lo
+  tenga recibe un 401. La web pide el código solo si el servidor lo exige.
 - **`TARGET_EMAIL`/`TARGET_PASSWORD`** solo se autocompletan en el origen de `LIVE_TARGET_URL`.
   Si defines credenciales, define también `LIVE_TARGET_URL`.
 - La sesión del target va en `AUTH_STATE_B64` (el `auth_state.json` en base64) si el login no es
@@ -117,11 +150,22 @@ imagen** — `.dockerignore` excluye `.env` y `auth_state.json`. Avisos:
 
 ## Calidad
 
+**Linux / Mac / WSL:**
+
 ```bash
 .venv/bin/pip install -r requirements-dev.txt     # ruff, mypy, pytest
 .venv/bin/python -m pytest                        # 105 tests, ~25 s, sin red
 .venv/bin/ruff check .
 .venv/bin/mypy --ignore-missing-imports engine live
+```
+
+**Windows (PowerShell):** lo mismo cambiando `.venv/bin/` por `.venv\Scripts\`:
+
+```powershell
+.venv\Scripts\pip install -r requirements-dev.txt
+.venv\Scripts\python -m pytest
+.venv\Scripts\ruff check .
+.venv\Scripts\mypy --ignore-missing-imports engine live
 ```
 
 Los tests cubren lo determinista y de fallo silencioso, que aquí es lo que hace que el agente
