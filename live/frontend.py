@@ -15,14 +15,17 @@ from loguru import logger
 from pipecat.runner.run import app
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from live.public_demo import PublicDemo
+
 STATIC = Path(__file__).parent / "static"
 
 # En Railway protegemos los endpoints que consumen APIs incluso si falta la configuración.
 ACCESS_CODE = os.environ.get("DEMO_ACCESS_CODE", "").strip()
-if os.environ.get("RAILWAY_ENVIRONMENT_ID") and not ACCESS_CODE:
-    raise RuntimeError("DEMO_ACCESS_CODE is required on Railway")
+PUBLIC_DEMO = os.environ.get("DEMO_PUBLIC_ACCESS") == "1"
+if os.environ.get("RAILWAY_ENVIRONMENT_ID") and not (ACCESS_CODE or PUBLIC_DEMO):
+    raise RuntimeError("Railway requires DEMO_ACCESS_CODE or DEMO_PUBLIC_ACCESS=1")
 
-if not ACCESS_CODE:
+if not (ACCESS_CODE or PUBLIC_DEMO):
     logger.warning(
         "DEMO_ACCESS_CODE no definido: /start queda ABIERTO (vale en local, no en el deploy)"
     )
@@ -42,12 +45,13 @@ class AccessCodeGuard:
     estructuralmente incapaz de proteger los websockets del runner (`/ws`, `/ws-client`).
     """
 
-    def __init__(self, app: ASGIApp, code: str) -> None:
+    def __init__(self, app: ASGIApp, code: str, *, public_demo: bool = False) -> None:
         self.app = app
         # En bytes: `compare_digest` con str lanza TypeError si hay un carácter no ASCII, y las
         # cabeceras llegan decodificadas en latin-1. Con un código acentuado, o con un byte raro
         # en la cabecera, el endpoint devolvía 500 a todo el mundo.
         self.code = code.encode("utf-8")
+        self.public_demo = public_demo
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket") or self._allowed(scope):
@@ -63,6 +67,12 @@ class AccessCodeGuard:
     def _allowed(self, scope: Scope) -> bool:
         if scope.get("path", "") in PUBLIC_PATHS:
             return True
+        if self.public_demo:
+            return (
+                scope["type"] == "http"
+                and scope.get("path") == "/start"
+                and scope.get("method") == "POST"
+            )
         # SOLO por cabecera. Se probó aceptar `?code=` (los websockets del navegador no pueden
         # mandar cabeceras propias), pero uvicorn escribe la query entera en su access log y el
         # código acababa en claro en el recolector de logs. Esta web usa Daily, no los websockets
@@ -73,14 +83,20 @@ class AccessCodeGuard:
         return False
 
 
-if ACCESS_CODE:
+if PUBLIC_DEMO:
+    public_demo = PublicDemo(os.environ.get("LIVE_TARGET_URL", "").strip())
+    app.add_api_route("/start", public_demo.start_from_request, methods=["POST"])
+    app.add_middleware(AccessCodeGuard, code="", public_demo=True)
+elif ACCESS_CODE:
     app.add_middleware(AccessCodeGuard, code=ACCESS_CODE)
 
 
 # La página pregunta si hace falta código para enseñar el campo solo cuando toca.
 @app.get("/config")
 async def config() -> JSONResponse:
-    return JSONResponse({"requiresCode": bool(ACCESS_CODE)})
+    return JSONResponse(
+        {"requiresCode": bool(ACCESS_CODE and not PUBLIC_DEMO), "publicDemo": PUBLIC_DEMO}
+    )
 
 
 def _index() -> HTMLResponse:

@@ -134,7 +134,7 @@
   <div class="card">
     <span class="eyebrow"><span class="livedot"></span>live product demo</span>
     <h1>See a product demo live.</h1>
-    <p class="sub">Enter a web app URL you have permission to demo. The agent shares its browser in a video call and responds to spoken questions.</p>
+    <p class="sub" id="demo-instructions">Enter a web app URL you have permission to demo. The agent shares its browser in a video call and responds to spoken questions.</p>
 
     <form id="form">
       <div class="field">
@@ -277,12 +277,15 @@
   // Si /config falla, enseñamos el campo igualmente: dejarlo oculto ante la duda te deja con un
   // 401 y ningún sitio donde escribir el código. La promesa se guarda para que un submit
   // temprano espere a la respuesta en vez de salir con la cabecera vacía.
-  const ready = fetch('/config')
+  const ready = fetch('/config', { signal: AbortSignal.timeout(6000) })
     .then(r => r.json())
-    .then(cfg => cfg.requiresCode)
-    .catch(() => true)
-    .then(needed => {
-      if (needed) {
+    .catch(() => ({ requiresCode: true }))
+    .then(cfg => {
+      if (cfg.publicDemo) {
+        document.getElementById('demo-instructions').textContent =
+          'Try a live voice walkthrough of the sample CRM. Public calls last up to 3 minutes.';
+      }
+      if (cfg.requiresCode) {
         codeInput.hidden = false;
         codeInput.value = sessionStorage.getItem('demoCode') || '';
       }
@@ -309,7 +312,8 @@
       if (code) sessionStorage.setItem('demoCode', code);
       const res = await fetch('/start', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Demo-Code': code },
+        headers: { 'Content-Type': 'application/json', ...(code ? { 'X-Demo-Code': code } : {}) },
+        signal: AbortSignal.timeout(20000),
         body: JSON.stringify({
           transport: 'daily',
           createDailyRoom: true,
@@ -318,7 +322,10 @@
         })
       });
       if (res.status === 401) throw new Error('wrong access code');
-      if (!res.ok) throw new Error('start ' + res.status);
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(typeof error.detail === 'string' ? error.detail : 'start ' + res.status);
+      }
       const data = await res.json();
       const room = data.dailyRoom;
       if (!room) throw new Error('no room');

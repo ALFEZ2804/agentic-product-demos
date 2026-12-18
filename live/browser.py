@@ -20,6 +20,7 @@ from playwright.async_api import (
     Playwright,
     Route,
     StorageState,
+    WebSocketRoute,
     async_playwright,
 )
 
@@ -41,10 +42,12 @@ class LiveBrowser:
         storage_state: str | StorageState | None = None,
         headless: bool = True,
         login_origin: str | None = None,
+        allowed_origin: str | None = None,
     ):
         self.storage_state = storage_state
         self.headless = headless
         self.login_origin = login_origin
+        self.allowed_origin = allowed_origin
         # Se rellenan en start(); tipados como concretos para no comprobar None en cada método
         # (ensure_started garantiza que existen antes de usarse; close() invalida el navegador).
         self._pw: Playwright = None  # type: ignore[assignment]
@@ -72,6 +75,7 @@ class LiveBrowser:
                 viewport={"width": 1280, "height": 720},
                 device_scale_factor=2,
                 storage_state=self.storage_state,
+                service_workers="block" if self.allowed_origin else "allow",
             )
             # Guard de RED, best-effort. Cubre la navegación directa y los subrecursos sin filtrar
             # en cada entrada (open, navigate...). NO es hermético: `context.route` no ve las 3xx ni
@@ -79,6 +83,8 @@ class LiveBrowser:
             # `nip.io` o un redirect a IP interna se cuelan. La barrera real es aislar la red del
             # contenedor; aquí el target es de confianza.
             await self.ctx.route("**/*", self._guard_request)
+            if self.allowed_origin:
+                await self.ctx.route_web_socket("**/*", self._close_web_socket)
             # Cursor human-like: cursor.js dibuja el cursor en la página y expone
             # window.__moveCursor/__placeCursor. En el contexto (no en la página) para que sobreviva
             # a cada navegación.
@@ -96,6 +102,9 @@ class LiveBrowser:
         # data:/blob:/about: no salen a la red; is_safe_target los rechazaría por esquema.
         allowed = url.startswith(("data:", "blob:", "about:")) or is_safe_target(url)
         try:
+            if self.allowed_origin:
+                await self._route_public_request(route)
+                return
             if allowed:
                 await route.continue_()
             else:
@@ -104,6 +113,24 @@ class LiveBrowser:
         except Error:
             # La petición ya no existe (página navegada/cerrada). No es un fallo del guard.
             pass
+
+    async def _route_public_request(self, route: Route) -> None:
+        # Fetch through Playwright so a redirect cannot leave the sample CRM origin.
+        if _origin(route.request.url) != self.allowed_origin or route.request.method != "GET":
+            await route.abort()
+            return
+        try:
+            response = await route.fetch(max_redirects=0, timeout=8000)
+        except Error:
+            await route.abort()
+            return
+        if 300 <= response.status < 400:
+            await route.abort()
+            return
+        await route.fulfill(response=response)
+
+    async def _close_web_socket(self, socket: WebSocketRoute) -> None:
+        await socket.close()
 
     # Arranca el navegador si aún no lo está. El lock evita que dos llamadas concurrentes
     # (pre-calentado al conectar + primera tool) lancen dos Chromium.
@@ -118,7 +145,7 @@ class LiveBrowser:
     # este método NO es la única puerta —`navigate` llega por `act()`— y creer que lo era fue
     # exactamente el agujero que encontró la revisión.
     async def open(self, url: str) -> ViewKnowledge:
-        if not is_safe_target(url):
+        if not is_safe_target(url) or (self.allowed_origin and _origin(url) != self.allowed_origin):
             raise ValueError(f"URL no permitida (no es una dirección pública): {url}")
         async with self._lock:
             await self.ensure_started()

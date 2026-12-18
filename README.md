@@ -18,9 +18,9 @@ email+password lo resuelve la fontanería. **No** es un browser-agent genérico 
 apps con anti-bot, login social/OAuth o captcha, y UIs muy dinámicas tipo canvas quedan fuera y
 pueden fallar en vivo.
 
-La [demo alojada en Railway](https://demo-pilot-production.up.railway.app/) requiere un código
-de acceso y permiso de micrófono. Puedes usar el [CRM con datos ficticios](https://agentic-demo-crm.vercel.app/) como destino de la demo.
-También puedes introducir otra URL que tengas permiso para usar.
+La [demo alojada en Railway](https://demo-pilot-production.up.railway.app/) permite probar el
+[CRM con datos ficticios](https://agentic-demo-crm.vercel.app/) sin código. La llamada usa el
+micrófono y dura hasta tres minutos. La URL es editable dentro del dominio del CRM.
 
 ## Requisitos
 
@@ -121,15 +121,18 @@ librerías de sistema: sin eso el build pasa pero el navegador revienta en runti
 imagen tiene que ir en paralelo con la versión de `playwright` de `requirements.txt`.
 
 Configura en el servicio `ANTHROPIC_API_KEY`, `DEEPGRAM_KEY` (o `DEEPGRAM_API_KEY`),
-`ELEVENLABS_API_KEY`, `DAILY_API_KEY` y `DEMO_ACCESS_CODE` antes de desplegar.
+`ELEVENLABS_API_KEY` y `DAILY_API_KEY` antes de desplegar.
 `.env.example` documenta los ajustes opcionales. Usa claves exclusivas de la demo, con cuotas
 o límites por proveedor cuando estén disponibles. `.dockerignore` excluye los ficheros de entorno
 y la sesión local del navegador.
 
 - **No definas `PORT`** en Railway: lo inyecta la plataforma y el `CMD` lo lee de ahí.
-- **`DEMO_ACCESS_CODE`**: el servidor rechaza el arranque en Railway si falta. Comprueba que
-  `GET /config` devuelve `requiresCode: true` y que `POST /start` sin la cabecera
-  `X-Demo-Code` devuelve HTTP 401.
+- **Modo público**. Activa `DEMO_PUBLIC_ACCESS=1` junto con `LIVE_TARGET_URL`. Solo se abre
+  el inicio de llamadas Daily para el origen HTTPS configurado, con una sesión simultánea,
+  hasta ocho inicios por 30 días por instancia y un máximo de tres minutos por llamada.
+  Reiniciar la instancia reinicia el contador. `GET /config` indica `requiresCode: false`.
+- **Modo con código**. Define `DEMO_ACCESS_CODE` con el modo público desactivado.
+  `POST /start` devuelve HTTP 401 si falta la cabecera `X-Demo-Code`.
 - Usa `https://agentic-demo-crm.vercel.app/` como `LIVE_TARGET_URL` para el CRM de ejemplo.
   Ese CRM es público y funciona sin credenciales ni sesión de navegador.
 - **`TARGET_EMAIL`/`TARGET_PASSWORD`** solo se autocompletan en el origen de `LIVE_TARGET_URL`.

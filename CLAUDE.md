@@ -42,7 +42,8 @@ Hardening ya hecho (todo salió de una revisión en frío que encontró los tres
   middleware **ASGI puro**, no `BaseHTTPMiddleware`: ese solo ve scopes `http` y dejaría los
   websockets del runner sin proteger. Ojo al tocarlo: filtrar por "las rutas que sé que cuestan
   dinero" ya dejó `/api/offer` abierto una vez, y ese endpoint arranca el bot entero.
-  Sin la variable el servidor arranca ABIERTO y lo avisa por log.
+  En Railway se exige el código o el modo público explícito. `DEMO_PUBLIC_ACCESS=1`
+  abre solo `POST /start` para el CRM configurado, con límites por sesión e instancia.
 - **Guard de RED en el navegador** (`LiveBrowser._guard_request`, un `context.route("**/*")`
   que aplica `is_safe_target` de `live/safety.py`). Es la barrera buena: por ahí pasa TODA
   petición —`open_url`, `navigate`, un `<a>` clicado, una redirección— y ve la URL ya
@@ -75,7 +76,8 @@ Hardening ya hecho (todo salió de una revisión en frío que encontró los tres
 ```
 
 Claves en `.env` (ver `.env.example`): `ANTHROPIC_API_KEY`, `DEEPGRAM_KEY`,
-`ELEVENLABS_API_KEY`, `DAILY_API_KEY` (sala Daily) y `DEMO_ACCESS_CODE` (obligatorio en Railway).
+`ELEVENLABS_API_KEY` y `DAILY_API_KEY` (sala Daily). En Railway selecciona
+`DEMO_ACCESS_CODE` o `DEMO_PUBLIC_ACCESS=1` con `LIVE_TARGET_URL`.
 Ajustes opcionales: `ELEVENLABS_VOICE_ID`, `LIVE_TARGET_URL` (URL a demostrar),
 `TARGET_EMAIL`/`TARGET_PASSWORD` (auto-login del target) y `AUTH_STATE_B64`
 (sesión pre-autenticada para el deploy). `PORT` lo inyecta Railway: no lo definas tú.
@@ -179,5 +181,5 @@ Aplica la skill **`python-clean-async`**. Lo que más muerde aquí:
 El agente está completo end-to-end: voz con barge-in, conducción del navegador, aprendizaje
 en vivo del producto y pantalla embebida como cámara en la sala Daily. El hardening —código
 de acceso, filtro de URLs y anclaje del auto-login— pasó una revisión en frío (ver "Hardening
-ya hecho" arriba). El único límite conocido es la escala: falta un pool que limite las sesiones
-concurrentes, fuera del alcance de una demo de un usuario.
+ya hecho" arriba). El modo público admite una sola sesión por instancia. El modo con código
+no impone un límite de concurrencia propio.

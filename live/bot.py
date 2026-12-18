@@ -38,6 +38,7 @@ from pipecat.runner.utils import create_transport
 from pipecat.services.anthropic.llm import AnthropicLLMService
 from pipecat.services.deepgram.stt import DeepgramSTTService
 from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
+from pipecat.services.settings import NOT_GIVEN
 from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.daily.transport import DailyParams, DailyTransport
 from pipecat.workers.runner import WorkerRunner
@@ -279,7 +280,11 @@ def _system_instruction(target: str, rejected: bool = False, briefing: str = "")
 
 
 async def run_bot(
-    transport: BaseTransport, runner_args: RunnerArguments, *, send_video: bool = False
+    transport: BaseTransport,
+    runner_args: RunnerArguments,
+    *,
+    send_video: bool = False,
+    allowed_origin: str | None = None,
 ) -> None:
     target, url_rejected = _target_url(runner_args)
     briefing = _briefing(runner_args)  # rol/contexto opcional que el host escribió en la landing
@@ -288,8 +293,9 @@ async def run_bot(
     # login falso para que el agente teclee y envíe TARGET_EMAIL/TARGET_PASSWORD ahí.
     configured = (os.environ.get("LIVE_TARGET_URL") or "").strip()
     browser = LiveBrowser(
-        storage_state=_auth_state(),
-        login_origin=_origin(configured) if configured else None,
+        storage_state=None if allowed_origin else _auth_state(),
+        login_origin=_origin(configured) if configured and not allowed_origin else None,
+        allowed_origin=allowed_origin,
     )
     state = KnowledgeState()
 
@@ -314,7 +320,10 @@ async def run_bot(
     llm = AnthropicLLMService(
         api_key=os.environ["ANTHROPIC_API_KEY"],
         settings=AnthropicLLMService.Settings(
-            model=os.environ.get("CLAUDE_MODEL", "claude-opus-4-8"),
+            model="claude-haiku-4-5"
+            if allowed_origin
+            else os.environ.get("CLAUDE_MODEL", "claude-opus-4-8"),
+            max_tokens=256 if allowed_origin else NOT_GIVEN,
             system_instruction=_system_instruction(target, url_rejected, briefing),
             # Caché de prompt de Anthropic: el adapter marca cache_control en los últimos mensajes
             # de usuario y, al ser caché de prefijo, cachea todo lo anterior (system + tools +
@@ -368,7 +377,8 @@ async def run_bot(
             return
         saludado = True
         logger.info("cliente conectado -> saludo inicial")
-        asyncio.create_task(browser.ensure_started())  # pre-calienta Chromium en paralelo
+        if not allowed_origin:
+            asyncio.create_task(browser.ensure_started())  # pre-calienta Chromium en paralelo
         await asyncio.sleep(0.4)  # deja asentar el audio del cliente antes de hablar
         context.add_message(
             {
@@ -393,7 +403,7 @@ async def run_bot(
         await browser.close()
 
 
-async def bot(runner_args: RunnerArguments):
+async def bot(runner_args: RunnerArguments, *, allowed_origin: str | None = None) -> None:
     transport = await create_transport(
         runner_args,
         {
@@ -411,7 +421,12 @@ async def bot(runner_args: RunnerArguments):
         },
     )
     # En Daily enviamos vídeo (la pantalla del agente); en SmallWebRTC no.
-    await run_bot(transport, runner_args, send_video=isinstance(transport, DailyTransport))
+    await run_bot(
+        transport,
+        runner_args,
+        send_video=isinstance(transport, DailyTransport),
+        allowed_origin=allowed_origin,
+    )
 
 
 if __name__ == "__main__":
