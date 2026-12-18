@@ -1,5 +1,5 @@
 # ── Agente de voz EN VIVO (pipecat 1.5) ──
-# Stack de la prueba de Karumi: STT Deepgram, LLM Anthropic, TTS ElevenLabs, VAD Silero
+# STT Deepgram, LLM Anthropic, TTS ElevenLabs, VAD Silero
 # (barge-in). Transporte principal Daily (sala de vídeo real); SmallWebRTC embebido queda como
 # alternativa sin cuenta externa (solo audio). Pinneado: la API de pipecat se mueve entre versiones.
 pipecat-ai[webrtc,daily,deepgram,anthropic,elevenlabs,silero,runner]==1.5.0

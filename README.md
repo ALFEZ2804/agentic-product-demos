@@ -1,11 +1,11 @@
-# demo-pilot — agente de demos de producto en vivo (estilo Karumi)
+# Agentic Product Demos
 
 Un agente de **voz** que se une a una llamada (WebRTC embebido en el navegador), recibe una
 **URL** y **presenta el producto aprendiéndolo en directo** — sin barras de carga: empieza a
 hablar de inmediato y descubre la web sobre la marcha, conduciendo un navegador real y narrando
 lo que ve. Se le puede **interrumpir** y pedir "enséñame Analytics" y navega de verdad.
 
-Prueba técnica de AI Engineer (Karumi). Stack: **pipecat** (voz) + **Daily**
+Stack: **Pipecat** (voz) + **Daily**
 (sala de vídeo real por enlace; SmallWebRTC embebido como alternativa sin cuenta) + Deepgram
 (STT) + Claude (LLM) + ElevenLabs (TTS) + Playwright (percepción/conducción del navegador por
 árbol de accesibilidad).
@@ -18,8 +18,9 @@ email+password lo resuelve la fontanería. **No** es un browser-agent genérico 
 apps con anti-bot, login social/OAuth o captcha, y UIs muy dinámicas tipo canvas quedan fuera y
 pueden fallar en vivo.
 
-**Para probarlo rápido**, usa la versión desplegada (ver *Deploy*, abajo) en vez de clonar: evita
-montar el entorno y las claves. Puede pedir un código de acceso.
+La [demo alojada en Railway](https://demo-pilot-production.up.railway.app/) requiere un código
+de acceso y permiso de micrófono. Puedes usar el [CRM con datos ficticios](https://agentic-demo-crm.vercel.app/) como destino de la demo.
+También puedes introducir otra URL que tengas permiso para usar.
 
 ## Requisitos
 
@@ -30,6 +31,11 @@ montar el entorno y las claves. Puede pedir un código de acceso.
 - Micrófono en el navegador para hablar con el agente.
 
 ## Setup
+
+```bash
+git clone https://github.com/ALFEZ2804/agentic-product-demos.git
+cd agentic-product-demos
+```
 
 **Linux / Mac / WSL:**
 
@@ -74,10 +80,11 @@ va por crédito prepago. Pega cada valor en el `.env`:
 ## Ejecutar el agente EN VIVO.
 
 ```bash
-.venv/bin/python -m live.bot --port 3000
+python -m live.bot --host 127.0.0.1 --port 3000
 ```
 
-Abre **http://localhost:3000**, pega la URL y pulsa **Start the call**. Se crea una sala de vídeo
+Ejecuta el comando con el intérprete de `.venv` activo. Abre **http://localhost:3000**, pega la URL
+y pulsa **Start the call**. Se crea una sala de vídeo
 real (Daily) embebida en la página; entras, permites el micrófono, y el agente entra como
 participante, saluda, abre la web y te la enseña **mostrándola como su cámara** mientras la narra.
 Puedes interrumpirle y pedirle que navegue a una sección o que busque algo, y lo hará en el
@@ -94,8 +101,8 @@ transporte SmallWebRTC queda como alternativa sin cuenta externa, pero **solo co
 sala Daily no se publica la pantalla como vídeo, así que tampoco actúa la sincronización
 voz/pantalla.
 
-- **Target real de la prueba** (`https://metric-master-suite505.apps.rebolt.ai/`): está tras un
-  login de **email y contraseña**. Crea la cuenta a mano en la web y pon las credenciales en
+- Para una aplicación autorizada con login de **email y contraseña**, crea una cuenta de prueba
+  con datos ficticios y pon las credenciales en
   `TARGET_EMAIL`/`TARGET_PASSWORD` junto con `LIVE_TARGET_URL`: el login lo hace la fontanería
   antes de que el agente perciba nada, así que las credenciales no llegan nunca al modelo ni a la
   voz. Solo se autocompletan en el origen de `LIVE_TARGET_URL`, y se revalida el origen justo antes
@@ -106,22 +113,25 @@ voz/pantalla.
 
 ## Deploy (Railway)
 
-Desplegado en https://demo-pilot-production.up.railway.app — proyecto `product-demo-agent`,
-servicio `demo-pilot`. **Cada push a `main` despliega solo**; no hace falta la CLI.
+Railway construye el proyecto con el `Dockerfile` de la raíz y ejecuta
+`python3 -m live.bot --host 0.0.0.0 --port <PORT>` con el puerto que le asigna al servicio.
 
 El `Dockerfile` parte de `mcr.microsoft.com/playwright/python`, que ya trae Chromium y sus
 librerías de sistema: sin eso el build pasa pero el navegador revienta en runtime. El tag de la
 imagen tiene que ir en paralelo con la versión de `playwright` de `requirements.txt`.
 
-Las claves van como variables de entorno del servicio (las de `.env.example`), **nunca en la
-imagen** — `.dockerignore` excluye `.env` y `auth_state.json`. Avisos:
+Configura en el servicio `ANTHROPIC_API_KEY`, `DEEPGRAM_KEY` (o `DEEPGRAM_API_KEY`),
+`ELEVENLABS_API_KEY`, `DAILY_API_KEY` y `DEMO_ACCESS_CODE` antes de desplegar.
+`.env.example` documenta los ajustes opcionales. Usa claves exclusivas de la demo, con cuotas
+o límites por proveedor cuando estén disponibles. `.dockerignore` excluye los ficheros de entorno
+y la sesión local del navegador.
 
 - **No definas `PORT`** en Railway: lo inyecta la plataforma y el `CMD` lo lee de ahí.
-- **`DEMO_ACCESS_CODE`**: protege todo salvo la propia página; `/start`, `/api/offer` y los
-  websockets arrancan el bot. **Si no defines esta variable**, el servidor arranca abierto:
-  cualquiera con la URL crea salas Daily y quema Anthropic, Deepgram y ElevenLabs contra tus
-  claves. Con ella puesta, esos endpoints exigen el código (cabecera `X-Demo-Code`) y quien no lo
-  tenga recibe un 401. La web pide el código solo si el servidor lo exige.
+- **`DEMO_ACCESS_CODE`**: el servidor rechaza el arranque en Railway si falta. Comprueba que
+  `GET /config` devuelve `requiresCode: true` y que `POST /start` sin la cabecera
+  `X-Demo-Code` devuelve HTTP 401.
+- Usa `https://agentic-demo-crm.vercel.app/` como `LIVE_TARGET_URL` para el CRM de ejemplo.
+  Ese CRM es público y funciona sin credenciales ni sesión de navegador.
 - **`TARGET_EMAIL`/`TARGET_PASSWORD`** solo se autocompletan en el origen de `LIVE_TARGET_URL`.
   Si defines credenciales, define también `LIVE_TARGET_URL`.
 - La sesión del target va en `AUTH_STATE_B64` (el `auth_state.json` en base64) si el login no es

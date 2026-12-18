@@ -1,5 +1,7 @@
 node_modules/
 .env
+.env.*
+!.env.example
 *.log
 dist/
 .DS_Store
@@ -23,6 +25,5 @@ save_auth.py
 # Documento de handoff personal (notas de trabajo, no forma parte del repo)
 HANDOFF.md
 
-# Crítica del agente de Karumi: especulación mientras no hayamos visto su agente real.
-# Se mantiene en disco como borrador personal, fuera del repo.
+# Borrador personal, fuera del repositorio.
 CRITICA.md

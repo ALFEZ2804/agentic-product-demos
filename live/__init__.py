@@ -1,4 +1,4 @@
-# Agente Karumi EN VIVO: se une a una videollamada (voz, pipecat) y presenta un producto que
+# Agente de demos en vivo: se une a una videollamada (voz, Pipecat) y presenta un producto que
 # descubre EN DIRECTO a partir de una URL, sin barras de carga previas.
 #
 # El agente aprende MIENTRAS habla: el pipeline de voz (STT -> LLM -> TTS, con barge-in) conversa,

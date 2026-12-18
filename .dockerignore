@@ -12,7 +12,7 @@ shots/
 
 # Secretos: NUNCA en la imagen. En el deploy van por variables de entorno
 # (auth_state.json -> AUTH_STATE_B64, ver `_auth_state` en live/bot.py).
-.env
+.env*
 auth_state.json
 auth_state.json:Zone.Identifier
 save_auth.py

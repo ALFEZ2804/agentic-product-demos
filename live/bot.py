@@ -1,11 +1,11 @@
-# Agente Karumi EN VIVO: se une a una sala Daily (SmallWebRTC embebido queda como alternativa
+# Agente de demos en vivo: se une a una sala Daily (SmallWebRTC embebido queda como alternativa
 # solo-audio) y demuestra un producto que DESCUBRE en directo a partir de una URL. Pipeline
 # pipecat con barge-in (Silero VAD) y HERRAMIENTAS que conducen un navegador real (open_url /
 # navigate / click / type / read_current_view / whats_learned): el contexto del LLM crece con lo
 # que el agente REALMENTE ve.
 #
 # Ejecutar en local:
-#   cd ~/demo-pilot && .venv/bin/python -m live.bot --port 3000     -> abre http://localhost:3000
+#   python -m live.bot --host 127.0.0.1 --port 3000
 # La web (live/frontend.py, servida en /) crea una sala Daily al pulsar "Iniciar demo" y embebe
 # la videollamada; el agente entra en la sala y muestra la web como su cámara.
 # URL a demostrar: se configura por env LIVE_TARGET_URL (si no, el agente la pide por voz).
@@ -141,8 +141,8 @@ def _auth_state() -> str | StorageState | None:
 
 
 SYSTEM_PROMPT = (
-    "You are a friendly, sharp voice agent giving a LIVE product demo on a call, in the style of"
-    " Karumi. You have just joined and you know NOTHING about the product yet — you will discover"
+    "You are a friendly, sharp voice agent giving a LIVE product demo on a call."
+    " You have just joined and you know NOTHING about the product yet — you will discover"
     " it live, out loud, using your tools.\n"
     "\nThis is a SALES demo, not a screen reader. Your job is to make this person WANT the product:"
     " connect what is on screen to the VALUE it would give THEM.\n"

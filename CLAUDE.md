@@ -1,11 +1,8 @@
-# demo-pilot — contexto del proyecto
+# Agentic Product Demos
 
 Agente de voz que, dada la URL de una web tipo dashboard/CRM, se une a una llamada,
 **aprende el producto en tiempo real** navegándolo y hace una **demo en vivo narrada**
 con barge-in. Frontend embebido en el propio navegador.
-
-Es la prueba técnica de Karumi (rol "AI/ML Applied Engineer"). El stack está elegido
-para alinear con lo que la oferta requiere.
 
 ## Alcance (deliberadamente acotado)
 
@@ -15,8 +12,7 @@ para alinear con lo que la oferta requiere.
   genérico, frágil e inviable en vivo).
 - Por qué funciona: esa familia comparte patrones (sidebar, vistas de lista/tabla,
   formularios CRUD, dropdowns) y es HTML estándar.
-- Target real de la prueba: `https://metric-master-suite505.apps.rebolt.ai/` (SPA React, login
-  email+password).
+- Usa una aplicación y una cuenta de prueba autorizadas con datos ficticios.
 
 ## Stack
 
@@ -32,8 +28,7 @@ para alinear con lo que la oferta requiere.
 - **Deploy:** proceso con estado (mantiene navegadores vivos) → **Railway**, con Docker sobre
   la imagen oficial `mcr.microsoft.com/playwright/python` (trae Chromium + libs).
   **No Vercel**, no serverless.
-  - Proyecto `product-demo-agent`, servicio `demo-pilot` → https://demo-pilot-production.up.railway.app
-  - **Auto-deploy activo**: cada push a `main` construye y despliega. No hace falta la CLI.
+  - El README recoge la URL de la demo y las comprobaciones del código de acceso.
   - El tag de la imagen base debe seguir a la versión de `playwright` en `requirements.txt`.
   - `--host 0.0.0.0` es obligatorio en el `CMD`: el runner de pipecat escucha en localhost por
     defecto y el contenedor daría 502 con el build en verde.
@@ -69,9 +64,6 @@ Hardening ya hecho (todo salió de una revisión en frío que encontró los tres
   dice que no las anulan. El riesgo realista no es un atacante externo sino el propio host
   pidiéndole al agente que afirme algo falso al cliente.
 
-Contexto de origen: es el sucesor en ambición de `karumi-voice-demo` (guion FIJO escrito a
-mano → guion DINÁMICO sobre apps que el agente no conoce). De ahí se portó la capa de voz.
-
 ## Comandos
 
 ```bash
@@ -83,9 +75,9 @@ mano → guion DINÁMICO sobre apps que el agente no conoce). De ahí se portó 
 ```
 
 Claves en `.env` (ver `.env.example`): `ANTHROPIC_API_KEY`, `DEEPGRAM_KEY`,
-`ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `DAILY_API_KEY` (sala Daily), y opcionales
-`DEMO_ACCESS_CODE` (código de acceso; sin él el servidor queda abierto), `LIVE_TARGET_URL`
-(URL a demostrar), `TARGET_EMAIL`/`TARGET_PASSWORD` (auto-login del target) y `AUTH_STATE_B64`
+`ELEVENLABS_API_KEY`, `DAILY_API_KEY` (sala Daily) y `DEMO_ACCESS_CODE` (obligatorio en Railway).
+Ajustes opcionales: `ELEVENLABS_VOICE_ID`, `LIVE_TARGET_URL` (URL a demostrar),
+`TARGET_EMAIL`/`TARGET_PASSWORD` (auto-login del target) y `AUTH_STATE_B64`
 (sesión pre-autenticada para el deploy). `PORT` lo inyecta Railway: no lo definas tú.
 
 ## Mapa de archivos

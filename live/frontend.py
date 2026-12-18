@@ -17,10 +17,11 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 STATIC = Path(__file__).parent / "static"
 
-# Código de acceso para /start. Sin esto el endpoint queda abierto a internet: cualquiera que
-# tenga la URL crea salas Daily y quema tokens de Anthropic/ElevenLabs contra nuestras claves.
-# Si no está definido se sirve abierto (cómodo en local) pero se avisa en el arranque.
+# En Railway protegemos los endpoints que consumen APIs incluso si falta la configuración.
 ACCESS_CODE = os.environ.get("DEMO_ACCESS_CODE", "").strip()
+if os.environ.get("RAILWAY_ENVIRONMENT_ID") and not ACCESS_CODE:
+    raise RuntimeError("DEMO_ACCESS_CODE is required on Railway")
+
 if not ACCESS_CODE:
     logger.warning(
         "DEMO_ACCESS_CODE no definido: /start queda ABIERTO (vale en local, no en el deploy)"

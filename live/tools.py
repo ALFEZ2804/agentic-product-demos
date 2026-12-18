@@ -195,7 +195,10 @@ def build_tools(
             "start the demo. Returns the product's apparent purpose, its navigation menu and "
             "the content of the landing view.",
             properties={
-                "url": {"type": "string", "description": "The URL to open (e.g. rebolt.ai)."}
+                "url": {
+                    "type": "string",
+                    "description": "The URL to open (e.g. https://example.com).",
+                }
             },
             required=["url"],
             handler=open_url,
