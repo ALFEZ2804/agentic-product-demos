@@ -176,13 +176,17 @@ class ViewKnowledge:
             out.append("TABLE ON SCREEN:\n" + "\n".join(block))
         if self.fields:
             lines = []
-            for f in self.fields:
+            for idx, f in enumerate(self.fields, 1):
                 opts = ""
                 if f.get("options"):
                     opts = " options=[" + ", ".join(f["options"][:6]) + "]"
                 name = f.get("name") or ""
                 label = f.get("label") or "(unlabelled)"
-                lines.append(f"{label} [name={name}, type={f.get('type')}]{opts}")
+                if f.get("value"):
+                    opts += f" value={f['value']!r}"
+                if f.get("status"):
+                    opts += " " + f["status"]
+                lines.append(f"{idx}. {label} [name={name}, type={f.get('type')}]{opts}")
             out.append("FORM FIELDS:\n" + "\n".join(lines[:35]))
         if self.content:
             out.append("CONTENT (accessibility tree):\n" + self.content[:_TREE_BUDGET])
@@ -196,21 +200,40 @@ _FIELDS_JS = r"""
 (root) => {
   const clean = (t) => (t || '').replace(/\s+/g, ' ').trim();
   const fields = [];
-  for (const el of root.querySelectorAll('input, select, textarea')) {
+  const controls = [...root.querySelectorAll('input,select,textarea,button[aria-haspopup=listbox]')];
+  for (const el of controls) {
     const type = (el.getAttribute('type') || el.tagName).toLowerCase();
     if (type === 'hidden') continue;
     const r = el.getBoundingClientRect();
-    if (r.width === 0 && r.height === 0) continue;              // invisible
+    if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden') continue;
     const name = el.getAttribute('name') || '';
     let label = '';
     const id = el.getAttribute('id');
     if (id) { const l = root.querySelector('label[for="' + CSS.escape(id) + '"]'); if (l) label = clean(l.innerText); }
-    if (!label) label = el.getAttribute('aria-label') || el.getAttribute('placeholder') || '';
+    if (!label) label = el.getAttribute('aria-label') || el.labels?.[0]?.innerText ||
+      el.getAttribute('placeholder') || '';
+    if (!label && el.tagName === 'BUTTON')
+      label = el.parentElement.parentElement?.querySelector(':scope > label')?.innerText || el.innerText;
     let options = [];
     if (el.tagName.toLowerCase() === 'select') {
       options = [...el.options].slice(0, 8).map((o) => clean(o.textContent) + ' (value=' + o.value + ')');
     }
-    fields.push({ name, label: clean(label), type, options });
+    const val = (
+      type !== 'password' && type !== 'checkbox' && type !== 'radio' && el.tagName !== 'SELECT'
+    ) ? clean(el.value).slice(0, 80) : '';
+    const status = [
+      el.required && "required", el.disabled && "disabled", el.readOnly && "readonly",
+      el.validity && !el.validity.valid && "invalid",
+      el.getAttribute("aria-invalid") === "true" && "invalid",
+      el.tagName === "SELECT" && "selected=" + clean(el.selectedOptions[0]?.textContent),
+    ].filter(Boolean).join(" ");
+    fields.push({ name, label: clean(label), type: el.tagName === 'BUTTON' ? 'popup' : type,
+      options, value: val, status, top: r.top, left: r.left });
+  }
+  fields.sort((a,b) => Math.abs(a.top-b.top) < 5 ? a.left-b.left : a.top-b.top);
+  for (const f of fields) {
+    delete f.top;
+    delete f.left;
   }
   // La TABLA de la vista, como datos: el snapshot la trae, pero tan abajo y tan verbosa que el
   // recorte se la comía siempre. Se coge la que MÁS filas tiene, no la primera del DOM: un panel
@@ -253,7 +276,10 @@ _FIELDS_JS = r"""
     unreadable = total > 0 && rows.length === 0 && heads.length > 0;
   }
   const columns = heads.map((h) => h.name);
-  return { fields: fields.slice(0, 35), columns, rows, total, unreadable };
+  const secrets = [...root.querySelectorAll('input[type="password"]')]
+    .map((el) => el.value)
+    .filter((v) => v && v.length > 0);
+  return { fields: fields.slice(0, 35), columns, rows, total, unreadable, secrets };
 }
 """
 
@@ -320,6 +346,18 @@ async def read_view(page, *, label: str = "(vista)", want_nav: bool = False) -> 
         raw = await region.aria_snapshot()
     # `_denoise` queda fuera del suppress: es transformación pura, y tragarse un fallo suyo dejaría
     # `content` vacío, y una vista sin contenido se percibe como una pantalla en blanco.
+    # Los portales de menús y diálogos pueden ser hermanos de main.
+    if _sel != "body":
+        overlays = page.locator(
+            "[role=listbox]:visible,[role=dialog]:visible,[role=alert]:visible,[role=menu]:visible"
+        )
+        for overlay in (await overlays.all())[:4]:
+            try:
+                extra = await overlay.aria_snapshot(timeout=350)
+                if extra and extra.strip() not in raw:
+                    raw = extra + "\n" + raw
+            except Exception as exc:
+                log.debug("overlay disappeared: %s", type(exc).__name__)
     content = _denoise(raw)
 
     # Título: primer heading del contenido; si no hay, el <title> de la página.
@@ -341,6 +379,9 @@ async def read_view(page, *, label: str = "(vista)", want_nav: bool = False) -> 
         rows = data.get("rows", [])
         row_count = data.get("total", 0)
         unreadable = bool(data.get("unreadable"))
+        for secret in data.get("secrets") or ():
+            if secret and secret in content:
+                content = content.replace(secret, "•••")
     except Exception as e:  # noqa: BLE001
         # Sin log, una percepción fallida es indistinguible de una vista que no tiene tabla.
         log.warning("no se pudieron leer campos/tabla de %s: %s", page.url, e)
@@ -367,7 +408,26 @@ async def read_view(page, *, label: str = "(vista)", want_nav: bool = False) -> 
 #
 # Los candidatos salen de `_CONTENT_CANDIDATES` en vez de repetirse aquí: cuando las dos listas se
 # desincronizaron, el que espera vigilaba una región distinta de la que luego se percibe.
-async def wait_for_content_change(page, before: str | None, timeout: float = 4000) -> bool | None:  # noqa: ASYNC109
+_CONTROL_STATE = """() => JSON.stringify([...document.querySelectorAll(
+  'input:not([type=password]):not([type=hidden]),textarea,select,[aria-expanded],[aria-selected],[aria-invalid],[role=alert],[role=listbox],[role=dialog],[role=menu],button'
+)].filter(e => e.getClientRects().length).slice(0,120).map(e => [
+  e.value, e.checked, e.disabled, e.validity?.valid, e.getAttribute('aria-expanded'),
+  e.getAttribute('aria-selected'), e.getAttribute('aria-invalid'),
+  e.matches('[role=alert],[role=listbox],[role=dialog],[role=menu]') ? e.innerText : ''
+]))"""
+
+
+async def control_state(page) -> str:
+    return await page.evaluate(_CONTROL_STATE)
+
+
+async def wait_for_content_change(
+    page,
+    before: str | None,
+    timeout: float = 4000,  # noqa: ASYNC109
+    *,
+    controls: str | None = None,
+) -> bool | None:
     if before is None:
         # Sin línea base no hay con qué comparar, y usar "" haría que el predicado fuera cierto en
         # la primera evaluación: la espera volvería al instante sin haber esperado nada.
@@ -377,7 +437,8 @@ async def wait_for_content_change(page, before: str | None, timeout: float = 400
     changed = False
     try:
         await page.wait_for_function(
-            "(prev) => {"
+            "([prev, controls]) => {"
+            f" if (controls !== null && ({_CONTROL_STATE})() !== controls) return true;"
             f" const cands = {json.dumps(list(_CONTENT_CANDIDATES))};"
             # Primer nodo VISIBLE de cada selector, igual que `_content_region`. Se comprueba
             # `visibility` además de los rects: un elemento con `visibility:hidden` tiene rects pero
@@ -393,7 +454,7 @@ async def wait_for_content_change(page, before: str | None, timeout: float = 400
             " const t = (el.innerText || '').replace(/\\s+/g, ' ').trim();"
             " return t.length > 0 && t !== prev;"
             " }",
-            arg=before,
+            arg=[before, controls],
             timeout=timeout,
         )
         changed = True

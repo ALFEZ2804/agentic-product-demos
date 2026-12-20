@@ -1,8 +1,4 @@
-# Estado de conocimiento COMPARTIDO entre el bucle de voz y el bucle de exploración. Crece
-# durante la llamada: cada sección descubierta se añade aquí, y `summary_for_llm()` produce el
-# "lo que sé hasta ahora" que se inyecta en el contexto del LLM. Es la pieza que convierte
-# "explorar" en "aprender en vivo": el agente narra desde el estado ACTUAL, más rico cada segundo.
-
+import asyncio
 from dataclasses import dataclass, field
 
 
@@ -23,7 +19,38 @@ class KnowledgeState:
     sections: list[Section] = field(default_factory=list)
     current: str | None = None  # etiqueta/título de la vista en pantalla ahora
 
+    turn: int = 0
+    voice_failed: bool = False
+    active_section: str | None = None
+    goal: str = ""
+    last_action: tuple[str, str, str] | None = None
+    stalled: int = 0
+    steps: int = 0
+    visitor_speaking: bool = False
+    opening: bool = False
+    inferring: bool = False
+    narration: asyncio.Event | None = None
+
+    def interrupt(self) -> None:
+        if self.narration:
+            self.narration.set()
+            self.narration = None
+        self.turn += 1
+        self.visitor_speaking = True
+        self.steps = self.stalled = 0
+        self.last_action = None
+        self.goal = ""
+
+    def refresh(self, title: str, content: str) -> None:
+        if self.active_section:
+            self.add_section(self.active_section, title, content)
+        elif self.url:
+            self.landing = content
+            self.current = title or self.current
+
     def note_landing(self, url: str, title: str, content: str, nav: list[str]) -> None:
+        self.sections.clear()
+        self.active_section = None
         self.url = url
         self.app_name = title or self.app_name
         self.landing = content
@@ -31,13 +58,12 @@ class KnowledgeState:
         self.current = title or "Home"
 
     def add_section(self, label: str, title: str, summary: str) -> None:
-        # Dedup por etiqueta: no repetir una sección ya conocida.
-        if any(s.label == label and s.ok for s in self.sections):
-            self.current = title or label
-            return
-        # Si antes se marcó como hueco (mark_gap) y ahora sí se alcanzó, quita ese hueco para no
-        # tener la misma etiqueta a la vez en "exploradas" y en "sin capturar".
-        self.sections = [s for s in self.sections if not (s.label == label and not s.ok)]
+        self.active_section = label
+        for section in self.sections:
+            if section.label == label:
+                section.title, section.summary, section.ok = title, summary, True
+                self.current = title or label
+                return
         self.sections.append(Section(label=label, title=title, summary=summary))
         self.current = title or label
 
@@ -71,6 +97,8 @@ class KnowledgeState:
         if not self.url:
             return "No URL has been opened yet. You know nothing about the product so far."
         lines = [f"URL: {self.url}"]
+        if self.goal:
+            lines.append(f"Current task: {self.goal}")
         if self.app_name:
             lines.append(f"Product (apparent): {self.app_name}")
         if self.landing:

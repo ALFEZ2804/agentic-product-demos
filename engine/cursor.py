@@ -20,6 +20,9 @@ async def resolve_label(page, label):
     getters = [
         lambda: page.get_by_role("link", name=label, exact=True),
         lambda: page.get_by_role("button", name=label, exact=True),
+        lambda: page.get_by_role("option", name=label, exact=True),
+        lambda: page.get_by_role("checkbox", name=label, exact=True),
+        lambda: page.get_by_role("radio", name=label, exact=True),
         lambda: page.get_by_role("menuitem", name=label, exact=True),
         lambda: page.get_by_role("tab", name=label, exact=True),
         lambda: page.get_by_text(label, exact=True),
@@ -82,17 +85,28 @@ async def resolve_or_reveal(page, label, state=None):
     return await resolve_label(page, label)
 
 
-# Clic "humano": desliza el cursor hasta el elemento y clica. Si el clic normal falla por
-# accionabilidad (algo encima, no estable...), cae a un clic por JavaScript (el.click()),
-# que dispara el evento igualmente. Así entran secciones que antes daban timeout.
+# Playwright conserva sus comprobaciones de interacción, incluso tras el desplazamiento.
 async def human_click(page, locator, state=None):
-    with contextlib.suppress(Exception):
-        await locator.scroll_into_view_if_needed(timeout=3000)
+    if await locator.evaluate(
+        r"""el => {
+        const node = el.closest('button,input,a,[role=button]') || el;
+        const name = node.getAttribute('aria-label') || node.innerText || node.value || '';
+        const unsafe = new RegExp(
+          '\\b(add to (basket|cart)|checkout|order|delete|send|submit|publish|buy|purchase|' +
+          'pay|save|remove|confirm|logout|sign out|eliminar|borrar|enviar|publicar|comprar|' +
+          'pagar|guardar|confirmar|cerrar sesi[oó]n)\\b',
+          'i'
+        );
+        if (unsafe.test(name.trim())) return true;
+        return node.matches(':disabled,[aria-disabled=true],[download]') ||
+          (node.form && ['submit','image','reset'].includes(node.type));
+    }""",
+        timeout=1500,
+    ):
+        raise ValueError("Blocked submit, download or disabled control")
+    await locator.scroll_into_view_if_needed(timeout=2000)
     await glide_to(page, locator, state)
-    try:
-        await locator.click(timeout=4000)
-    except Exception:
-        await locator.evaluate("el => el.click()")  # plan B: clic por JS
+    await locator.click(timeout=2000)
     # Pulso visible del clic (el "tap" de cursor.js), para que el clic se perciba en el vídeo.
     with contextlib.suppress(Exception):
         await page.evaluate("window.__clickCursor && window.__clickCursor()")
@@ -100,18 +114,23 @@ async def human_click(page, locator, state=None):
 
 # Desliza el cursor hasta el centro de un elemento y espera a que la animación termine.
 # __moveCursor devuelve una Promesa; page.evaluate la await-ea.
-async def glide_to(page, locator, state):
+async def glide_to(page, locator, state, *, point=False):
     try:
-        box = await locator.bounding_box()
+        box = await locator.bounding_box(timeout=2000)
         if not box:
+            if point:
+                raise ValueError("Target is not visible")
             return
-        x = box["x"] + box["width"] / 2
+        x = box["x"] + box["width"] * (.8 if point else .5)
         y = box["y"] + box["height"] / 2
         await page.evaluate("([x, y]) => window.__moveCursor && window.__moveCursor(x, y)", [x, y])
+        if point:
+            await page.mouse.move(x, y)
         if state is not None:
             state["x"], state["y"] = x, y
     except Exception:
-        pass  # la página puede estar navegando o no tener cursor inyectado: ignoramos
+        if point:
+            raise
 
 
 # Recoloca el cursor (al instante) donde estaba antes de navegar, para que no "salte".

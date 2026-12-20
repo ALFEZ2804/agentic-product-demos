@@ -1,29 +1,32 @@
-# Sincroniza el cambio de página con la VOZ. El problema: los tools cambian la pantalla al
-# instante, pero la voz va lenta, así que el visual se adelanta a lo que el agente está diciendo
-# (narra la pestaña 1 mientras ya se ve la 2). Este procesador observa cuándo el bot EMPIEZA y
-# TERMINA de hablar (frames que emite el transporte) y ofrece `wait_until_idle`, que las
-# herramientas llaman ANTES de mover la página: así el visual aterriza al acabar la frase.
-#
-# No es una barra de carga ni preconocimiento: el agente sigue aprendiendo en vivo, y el rato de
-# espera está lleno por la propia frase que está pronunciando. Con tope, para no colgar nunca.
-
 import asyncio
 import time
 
 from loguru import logger
-from pipecat.frames.frames import BotStartedSpeakingFrame, BotStoppedSpeakingFrame, Frame
+from pipecat.frames.frames import (
+    BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
+    Frame,
+    LLMFullResponseEndFrame,
+    TTSTextFrame,
+)
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+
+from .knowledge import KnowledgeState
 
 
 class SpeechGate(FrameProcessor):
-    def __init__(self) -> None:
+    def __init__(self, state: KnowledgeState | None = None, browser=None) -> None:
         super().__init__()
+        self.browser = browser
+        self.session = state
         self._speaking = False
         self._started = asyncio.Event()  # se activa cuando el bot empieza a hablar
         self._stopped = asyncio.Event()  # se activa cuando el bot deja de hablar
         self._stopped.set()  # arranca callado
 
     def _mark(self, speaking: bool) -> None:
+        if self.session and self._speaking != speaking:
+            logger.info("turn={} transport_speaking={}", self.session.turn, speaking)
         self._speaking = speaking
         if speaking:
             self._stopped.clear()
@@ -38,7 +41,29 @@ class SpeechGate(FrameProcessor):
             self._mark(True)
         elif isinstance(frame, BotStoppedSpeakingFrame):
             self._mark(False)
+        elif isinstance(frame, LLMFullResponseEndFrame):
+            if done := frame.metadata.pop("demo_narration", None):
+                done.set()
+        elif (
+            isinstance(frame, TTSTextFrame)
+            and self.browser
+            and (not self.session or not self.session.visitor_speaking)
+        ):
+            self.browser.spoken(frame.text)
         await self.push_frame(frame, direction)
+
+    async def wait_for_transition(self) -> None:
+        """Las acciones silenciosas pasan sin pausa. El hover sigue activo durante la voz."""
+        done = self.session.narration if self.session else None
+        if not done and not self._speaking:
+            return
+        async with asyncio.timeout(22):
+            if done:
+                await done.wait()
+            # El último timestamp señala el inicio de la última palabra.
+            while self._speaking:
+                await self._stopped.wait()
+            await asyncio.sleep(0.15)
 
     # Espera a que el bot termine de decir TODO lo que iba a decir, para mover la página justo
     # después. Parámetros:

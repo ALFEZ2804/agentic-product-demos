@@ -70,7 +70,7 @@ Hardening ya hecho (todo salió de una revisión en frío que encontró los tres
 ```bash
 .venv/bin/python -m live.bot --port 3000                       # agente de voz → localhost:3000
 .venv/bin/python -m playwright install chromium                # setup inicial
-.venv/bin/python -m pytest                                     # tests (105, offline)
+.venv/bin/python -m pytest                                     # tests (128, offline)
 .venv/bin/ruff check . && .venv/bin/ruff format .              # lint + formato
 .venv/bin/mypy --ignore-missing-imports engine live           # tipos
 ```
@@ -78,9 +78,10 @@ Hardening ya hecho (todo salió de una revisión en frío que encontró los tres
 Claves en `.env` (ver `.env.example`): `ANTHROPIC_API_KEY`, `DEEPGRAM_KEY`,
 `ELEVENLABS_API_KEY` y `DAILY_API_KEY` (sala Daily). En Railway selecciona
 `DEMO_ACCESS_CODE` o `DEMO_PUBLIC_ACCESS=1` con `LIVE_TARGET_URL`.
-Ajustes opcionales: `ELEVENLABS_VOICE_ID`, `LIVE_TARGET_URL` (URL a demostrar),
-`TARGET_EMAIL`/`TARGET_PASSWORD` (auto-login del target) y `AUTH_STATE_B64`
-(sesión pre-autenticada para el deploy). `PORT` lo inyecta Railway: no lo definas tú.
+Ajustes opcionales: `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL`, `DEMO_VIDEO_FPS` (4–30, por
+defecto 30), `LIVE_TARGET_URL` (URL a demostrar), `TARGET_EMAIL`/`TARGET_PASSWORD` (auto-login
+del target) y `AUTH_STATE_B64` (sesión pre-autenticada para el deploy). `PORT` lo inyecta Railway:
+no lo definas tú.
 
 ## Mapa de archivos
 
@@ -95,22 +96,29 @@ Ajustes opcionales: `ELEVENLABS_VOICE_ID`, `LIVE_TARGET_URL` (URL a demostrar),
 - `cursor.py` — cursor human-like (se ve el ratón en el vídeo del bot).
 
 **`live/`** — agente de voz en vivo (la pata que puntúa):
-- `bot.py` — pipeline pipecat (STT→LLM→TTS) sobre Daily/SmallWebRTC con barge-in; en Daily
-  publica la pantalla del navegador como vídeo. `python -m live.bot --port 3000`.
-- `browser.py` — `LiveBrowser`: posee la página Playwright; abrir/leer/navegar/click/type.
-- `tools.py` — herramientas del LLM (`open_url`, `navigate`, `click`, `type_text`,
-  `read_current_view`, `whats_learned`) que conducen el navegador y devuelven lo que se ve.
-- `knowledge.py` — `KnowledgeState`: conocimiento que CRECE durante la llamada.
+- `bot.py` — pipeline pipecat (STT→LLM→TTS) sobre Daily/SmallWebRTC con barge-in; abre la URL
+  configurada en paralelo con la bienvenida, coordina turnos/iniciativa (`DemoLLM`) y publica
+  la pantalla del navegador como vídeo en Daily. `python -m live.bot --port 3000`.
+- `voice.py` — `DemoVoice` sobre `ElevenLabsHttpTTSService`: correlaciona primer PCM por turno,
+  reintenta una vez ante fallo transitorio o síntesis vacía, evita registrar frases mudas
+  (`TTSTextFrame`) y notifica `voice_failed` al cliente Daily si falla.
+- `browser.py` — `LiveBrowser`: posee la página Playwright; abrir/leer/navegar/click/fill/select/point.
+- `tools.py` — herramientas del LLM (`open_url`, `navigate`, `click`, `fill_form`, `select_option`,
+  `point`, `read_current_view`, `whats_learned`) que conducen el navegador, bloquean repeticiones
+  sin progreso y descartan resultados de turnos interrumpidos.
+- `knowledge.py` — `KnowledgeState`: estado por llamada (objetivo, vista actual, progreso,
+  secciones actualizadas y control de turnos).
 - `safety.py` — `is_safe_target`: filtro best-effort de URLs. Se aplica como guard de red
   (`context.route` en `browser.py`). No es hermético (ver "Hardening ya hecho" arriba).
-- `video.py` — `BrowserVideoTrack`: publica la pantalla del navegador como cámara del bot (Daily).
-- `speech_gate.py` — `SpeechGate`: observa cuándo habla el bot; los tools esperan a que termine el
-  TURNO (no la frase: el TTS marca fin por segmento) antes de mover la página. Solo con vídeo. No
-  es preconocimiento ni barra de carga: la espera va llena por el anuncio.
+- `video.py` — `BrowserVideoTrack`: publica la pantalla del navegador como cámara del bot (Daily)
+  a 720p usando CDP `Page.startScreencast` con descarte de fotogramas atrasados, respaldo JPEG
+  y frecuencia configurable con `DEMO_VIDEO_FPS` (30 por defecto).
+- `speech_gate.py` — `SpeechGate`: observa cuándo habla el transporte y espera al fin del turno
+  antes de cambiar de vista o devolver la iniciativa. El hover puede acompañar la voz.
 - `frontend.py` + `static/live.html` — la web del producto (`/`): caja de URL + briefing opcional
-  de seis campos → crea la sala Daily (`/start`) y embebe la videollamada.
+  de seis campos → crea la sala Daily (`/start`), embebe la videollamada y muestra avisos de voz.
 
-**`tests/`** — 105 tests, offline y deterministas (Playwright con `set_content`, sin red).
+**`tests/`** — 128 tests, offline y deterministas (Playwright con `set_content`, sin red).
 
 ## Flujo de trabajo obligatorio
 

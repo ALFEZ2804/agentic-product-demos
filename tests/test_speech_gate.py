@@ -1,10 +1,4 @@
-# El gate decide si la pantalla acompaña a la voz o se le adelanta. No se puede testear que el
-# modelo hable bien, pero sí la mecánica: que no mueva la pantalla mientras el bot habla, que no
-# confunda la pausa entre dos frases con el final del turno, y que nunca se quede colgado.
-#
-# Los frames entran por `process_frame`, que es la ruta que se ejecuta en producción: tocar el
-# estado interno a mano dejaría sin probar justo el único camino real.
-
+# El puntero puede seguir la voz mientras las transiciones esperan al final del audio.
 import asyncio
 import time
 
@@ -12,6 +6,7 @@ from pipecat.clocks.system_clock import SystemClock
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
+    LLMFullResponseEndFrame,
     StartFrame,
     TextFrame,
 )
@@ -22,6 +17,7 @@ from pipecat.processors.frame_processor import (
 )
 from pipecat.utils.asyncio.task_manager import TaskManager
 
+from live.knowledge import KnowledgeState
 from live.speech_gate import SpeechGate
 
 
@@ -161,3 +157,31 @@ async def test_el_gate_reenvia_todos_los_frames():
     esperados = {"StartFrame", "BotStartedSpeakingFrame", "TextFrame", "BotStoppedSpeakingFrame"}
     await _sondear(lambda: esperados.issubset(set(sumidero.vistos)))
     assert esperados.issubset(set(sumidero.vistos)), sumidero.vistos
+
+
+async def test_transition_waits_for_matching_end_and_audio_drain():
+    gate, _ = await _montar()
+    done = asyncio.Event()
+    gate.session = KnowledgeState(narration=done)
+    moving = asyncio.create_task(gate.wait_for_transition())
+    await asyncio.sleep(0)
+    assert not moving.done()
+    await _emitir(gate, BotStartedSpeakingFrame(), hablando=True)
+    await _emitir(gate, BotStoppedSpeakingFrame(), hablando=False)
+    stale = LLMFullResponseEndFrame()
+    stale.metadata["demo_narration"] = asyncio.Event()
+    await gate.process_frame(stale, FrameDirection.DOWNSTREAM)
+    await asyncio.sleep(0.2)
+    assert not moving.done()
+    await _emitir(gate, BotStartedSpeakingFrame(), hablando=True)
+    final = LLMFullResponseEndFrame()
+    final.metadata["demo_narration"] = done
+    await gate.process_frame(final, FrameDirection.DOWNSTREAM)
+    await asyncio.sleep(0.2)
+    assert not moving.done()
+    await _emitir(gate, BotStoppedSpeakingFrame(), hablando=False)
+    await asyncio.wait_for(moving, 1)
+
+
+async def test_silent_step_has_no_speech_delay():
+    await asyncio.wait_for(SpeechGate(KnowledgeState()).wait_for_transition(), 0.1)
