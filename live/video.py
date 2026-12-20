@@ -1,12 +1,7 @@
-# Publica el navegador headless como el "vídeo" del agente: captura la pantalla y la empuja
-# como OutputImageRawFrame para que el transporte (Daily) la envíe como CÁMARA del bot. Así, en
-# una sala de videollamada real, VES la web que el agente conduce mientras te habla.
-#
-# Se coloca en el pipeline justo antes de transport.output(): reenvía el audio del TTS y, en
-# paralelo, empuja fotogramas de vídeo a un ritmo bajo (no necesitamos 30 fps para una demo).
-
 import asyncio
+import base64
 import io
+import os
 import time
 
 from loguru import logger
@@ -21,62 +16,159 @@ from pipecat.frames.frames import (
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from .browser import LiveBrowser
+from .knowledge import KnowledgeState
 
 
 class BrowserVideoTrack(FrameProcessor):
-    def __init__(self, browser: LiveBrowser, *, size: tuple[int, int] = (1280, 720), fps: int = 4):
+    def __init__(
+        self,
+        browser: LiveBrowser,
+        *,
+        state: KnowledgeState | None = None,
+        size: tuple[int, int] = (1280, 720),
+        fps: int | None = None,
+    ):
         super().__init__()
         self._browser = browser
+        self._state = state
         self._size = size
-        self._interval = 1.0 / fps
+        raw_fps = (os.getenv("DEMO_VIDEO_FPS") or "").strip()
+        if fps is not None:
+            rate = fps
+        elif raw_fps:
+            try:
+                rate = int(raw_fps)
+            except ValueError:
+                logger.warning("DEMO_VIDEO_FPS={!r} no es un entero válido; se usa 30", raw_fps)
+                rate = 30
+        else:
+            rate = 30
+        self._interval = 1.0 / max(4, min(30, rate))
+        self._latest: str | None = None
+        self._available = asyncio.Event()
+        self._published = asyncio.Condition()
+        self._last_frame = 0.0
         self._task: asyncio.Task | None = None
+        self._stopping = False
+        self._publishing = asyncio.Lock()
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         if isinstance(frame, StartFrame) and self._task is None:
             self._task = asyncio.create_task(self._stream())
         elif isinstance(frame, EndFrame | CancelFrame) and self._task is not None:
-            self._task.cancel()
-            self._task = None
+            await self.stop_stream()
         await self.push_frame(frame, direction)
 
-    # Va en un hilo (ver `_stream`): decodificar y reescalar cuesta ~75 ms de CPU por fotograma, y
-    # por el event loop sale el audio del TTS. Pillow libera el GIL, así que el hilo sirve de algo.
-    # LANCZOS porque la captura viene a 2x: bajarla a 720p así es supersampling, y el texto del
-    # dashboard sale nítido en vez de pixelado.
+    async def stop_stream(self) -> None:
+        self._stopping = True
+        task, self._task = self._task, None
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
     @staticmethod
     def _to_raw_rgb(jpeg: bytes, size: tuple[int, int]) -> bytes:
-        img = Image.open(io.BytesIO(jpeg)).convert("RGB")
-        return img.resize(size, Image.Resampling.LANCZOS).tobytes()
+        with Image.open(io.BytesIO(jpeg)) as image:
+            frame = image.resize(size) if image.size != size else image
+            return frame.convert("RGB").tobytes()
+
+    async def wait_for_view(self, since: float) -> bool:
+        """Espera la publicación en el servidor. El cliente mide la recepción real."""
+        if self._last_frame < since:
+            # Una vista estática puede no emitir más eventos tras el último cambio.
+            jpeg = await self._browser.screenshot_jpeg()
+            if jpeg and self._last_frame < since:
+                await self._publish(jpeg)
+        try:
+            async with asyncio.timeout(0.65), self._published:
+                await self._published.wait_for(lambda: self._last_frame >= since)
+            return True
+        except TimeoutError:
+            return False
 
     async def _stream(self) -> None:
-        w, h = self._size
-        fallos = 0
-        while True:
-            started = time.monotonic()
-            try:
+        await self._browser.ready.wait()
+        try:
+            await self._screencast()
+        except Exception as exc:
+            if self._stopping:
+                return
+            logger.warning("screencast unavailable ({}), using JPEG", type(exc).__name__)
+            while not self._stopping and self._browser.is_alive:
+                if not self._browser.video_ready:
+                    await asyncio.sleep(0.2)
+                    continue
                 jpeg = await self._browser.screenshot_jpeg()
-                # `screenshot_jpeg` devuelve None en vez de lanzar, y ese es el modo de fallo
-                # normal: si no cuenta como fallo, una pantalla congelada nunca se detecta.
-                if not jpeg:
-                    raise RuntimeError("captura vacía (página navegando, cerrada o sin responder)")
-                raw = await asyncio.to_thread(self._to_raw_rgb, jpeg, (w, h))
-                await self.push_frame(OutputImageRawFrame(image=raw, size=(w, h), format="RGB"))
-                if fallos:
-                    logger.info("el vídeo se recuperó tras {} fotogramas fallidos", fallos)
-                fallos = 0
-            except Exception as e:  # noqa: BLE001  la página puede navegar entre medias; se reintenta
-                # Un fallo suelto es normal; uno sostenido deja al cliente mirando una pantalla
-                # congelada mientras el agente narra que está navegando.
-                fallos += 1
-                if fallos == 2 or fallos % 12 == 0:
-                    logger.warning(
-                        "el vídeo lleva {} fotogramas seguidos fallando ({}): pantalla congelada",
-                        fallos,
-                        e,
-                    )
-            # Se descuenta lo que costó el fotograma para no derivar por debajo de los fps, pero
-            # con suelo: si la captura se pone lenta, dormir 0 haría que el bucle compitiera con
-            # las acciones del agente sobre la misma página.
-            gastado = time.monotonic() - started
-            await asyncio.sleep(max(self._interval * 0.25, self._interval - gastado))
+                if jpeg:
+                    await self._publish(jpeg)
+                else:
+                    logger.warning("video capture lost")
+                    await asyncio.sleep(0.5)
+                await asyncio.sleep(self._interval)
+
+    async def _screencast(self) -> None:
+        page = self._browser.page
+        cdp = await page.context.new_cdp_session(page)
+
+        async def receive(event: dict) -> None:
+            # Una única imagen pendiente incluso si el compositor produce a 60 Hz.
+            self._latest = event["data"]
+            self._available.set()
+            try:
+                await asyncio.wait_for(
+                    cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]}), 1
+                )
+            except Exception as exc:
+                logger.debug("video ack {}", type(exc).__name__)
+
+        cdp.on("Page.screencastFrame", receive)
+        try:
+            await asyncio.wait_for(
+                cdp.send(
+                    "Page.startScreencast",
+                    {
+                        "format": "jpeg",
+                        "quality": 80,
+                        "maxWidth": self._size[0],
+                        "maxHeight": self._size[1],
+                        "everyNthFrame": 1,
+                    },
+                ),
+                3,
+            )
+            deadline = 0.0
+            while not self._stopping and self._browser.is_alive:
+                try:
+                    await asyncio.wait_for(self._available.wait(), 1)
+                except TimeoutError:
+                    # Cuando la vista queda estática, mantener viva la cámara.
+                    jpeg = await self._browser.screenshot_jpeg()
+                    if jpeg:
+                        await self._publish(jpeg)
+                    continue
+                await asyncio.sleep(max(0, deadline - time.monotonic()))
+                deadline = time.monotonic() + self._interval
+                self._available.clear()
+                if self._latest:
+                    await self._publish(base64.b64decode(self._latest))
+        finally:
+            cdp.remove_listener("Page.screencastFrame", receive)
+            try:
+                await asyncio.wait_for(cdp.detach(), 2)
+            except Exception as exc:
+                logger.debug("video detach {}", type(exc).__name__)
+
+    async def _publish(self, jpeg: bytes) -> None:
+        async with self._publishing:
+            await self._send_image(jpeg)
+
+    async def _send_image(self, jpeg: bytes) -> None:
+        raw = await asyncio.to_thread(self._to_raw_rgb, jpeg, self._size)
+        await self.push_frame(OutputImageRawFrame(image=raw, size=self._size, format="RGB"))
+        async with self._published:
+            if not self._last_frame:
+                turn = self._state.turn if self._state else 0
+                logger.info("turn={} first_video_frame", turn)
+            self._last_frame = time.monotonic()
+            self._published.notify_all()

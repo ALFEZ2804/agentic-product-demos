@@ -2,15 +2,14 @@
 # como herramientas (abrir URL con auto-login si hace falta, leer la vista, navegar, clicar,
 # teclear). Reutiliza la percepción (`read_view`) y la actuación (`_apply_action`) del motor.
 #
-# Una sola página por sesión: `_lock` serializa las acciones para que dos tools no cancelables
-# (p. ej. un open_url largo con login y un navigate) no se pisen sobre la misma página.
-# `_start_lock` hace idempotente el arranque (evita lanzar dos Chromium en la carrera entre el
-# pre-calentado al conectar y la primera tool).
-
+# El lock serializa la apertura y las interacciones. La cámara observa en paralelo.
 import asyncio
 import contextlib
 import logging
 import os
+import re
+import time
+import unicodedata
 
 from playwright.async_api import (
     Browser,
@@ -24,13 +23,33 @@ from playwright.async_api import (
     async_playwright,
 )
 
-from engine.cursor import CURSOR_SCRIPT
+from engine.cursor import CURSOR_SCRIPT, place_cursor
 from engine.executor import _apply_action, _origin, _resolve_field
 from engine.explorer import render_html
 from engine.perception import ViewKnowledge, read_view
 from live.safety import is_safe_target
 
 log = logging.getLogger(__name__)
+
+
+def _words(text: str) -> str:
+    plain = unicodedata.normalize("NFKD", text.casefold())
+    return " ".join(re.findall(r"\w+", "".join(c for c in plain if not unicodedata.combining(c))))
+
+
+def _reference(recent: str, refs: list[dict]) -> dict | None:
+    matches = []
+    for ref in refs:
+        label = _words(ref["label"])
+        if len(label) < 3 or not (" " + recent).endswith(" " + label):
+            continue
+        row = _words(ref.get("row") or "")
+        context = len(set(row.split()) & set(recent.split()))
+        matches.append(((len(label), context), ref))
+    matches.sort(key=lambda pair: pair[0], reverse=True)
+    if not matches or (len(matches) > 1 and matches[0][0] == matches[1][0]):
+        return None
+    return matches[0][1]
 
 
 class LiveBrowser:
@@ -55,10 +74,15 @@ class LiveBrowser:
         self.ctx: BrowserContext = None  # type: ignore[assignment]
         self.page: Page = None  # type: ignore[assignment]
         self.origin: str | None = None
-        self._cursor = {"x": None, "y": None}  # estado que espera _apply_action (inerte sin cursor)
+        self._cursor = {"x": 520, "y": 320}  # posición inicial visible del cursor human-like
+        self._recent = ""
+        self._last_point = 0.0
+        self._pointer: asyncio.Task | None = None
+        self.ready = asyncio.Event()
         self._started = False
         self._start_lock = asyncio.Lock()  # arranque idempotente (una sola instancia de Chromium)
         self._lock = asyncio.Lock()  # serializa las acciones sobre la única página
+        self.observed_at: float = 0.0
         self.login_ok: bool | None = None  # None=sin muro; True/False=resultado del auto-login
 
     async def start(self) -> None:
@@ -68,12 +92,10 @@ class LiveBrowser:
         try:
             self._pw = await async_playwright().start()
             self.browser = await self._pw.chromium.launch(headless=self.headless)
-            # 1280x720 = misma resolución que el vídeo que se publica (ver live/video.py), para que
-            # el frame NO se reescale al capturarlo. device_scale_factor=2 renderiza a 2x y baja a
-            # 720p (supersampling): el texto del dashboard sale nítido en vez de pixelado.
+            # Una sola resolución para el compositor, la captura y la cámara de Daily.
             self.ctx = await self.browser.new_context(
                 viewport={"width": 1280, "height": 720},
-                device_scale_factor=2,
+                device_scale_factor=1,
                 storage_state=self.storage_state,
                 service_workers="block" if self.allowed_origin else "allow",
             )
@@ -150,8 +172,10 @@ class LiveBrowser:
         async with self._lock:
             await self.ensure_started()
             self.origin = _origin(url)
-            await render_html(self.page, url)
+            await render_html(self.page, url, settle_ms=350)
             self.login_ok = await self._maybe_login()  # None=sin muro; False=no se pudo entrar
+            await place_cursor(self.page, self._cursor)
+            self.ready.set()
             return await read_view(self.page, label="(inicio)", want_nav=True)
 
     # ¿La página está AHORA MISMO en el origen donde se permite autocompletar? Se consulta varias
@@ -253,6 +277,48 @@ class LiveBrowser:
             log.info("login: %s", "OK" if ok else "no cuajó (¿credenciales?)")
         return ok
 
+    def stop_pointing(self) -> None:
+        self._recent = ""
+        if self._pointer:
+            self._pointer.cancel()
+            self._pointer = None
+
+    def spoken(self, word: str) -> None:
+        if not self.video_ready or self._lock.locked():
+            return
+        self._recent = " ".join(_words(self._recent + " " + word).split()[-14:])
+        if len(_words(word)) < 2:
+            return
+        self._pending_reference = self._recent
+        if not self._pointer or self._pointer.done():
+            self._pointer = asyncio.create_task(self._follow_words())
+
+    async def _follow_words(self) -> None:
+        while self._pending_reference:
+            recent, self._pending_reference = self._pending_reference, ""
+            await self._follow(recent)
+
+    async def _follow(self, recent: str) -> None:
+        page = self.page
+        try:
+            async with asyncio.timeout(0.8):
+                refs = await page.evaluate("() => window.__visibleReferences?.() || []")
+                target = _reference(recent, refs)
+                if not target or self._lock.locked():
+                    return
+                if target.get("heading") and time.monotonic() - self._last_point < 1.5:
+                    return
+                x, y = target["x"], target["y"]
+                if abs(x - self._cursor["x"]) + abs(y - self._cursor["y"]) < 12:
+                    return
+                await page.evaluate("([x,y]) => window.__moveCursor(x,y,true)", [x, y])
+                if not self._lock.locked():
+                    await page.mouse.move(x, y)
+                    self._cursor.update(x=x, y=y)
+                    self._last_point = time.monotonic()
+        except (Error, TimeoutError, KeyError, TypeError, AttributeError):
+            log.debug("Referencia visual caducada", exc_info=True)
+
     async def read_current(self) -> ViewKnowledge:
         async with self._lock:
             await self.ensure_started()
@@ -266,9 +332,11 @@ class LiveBrowser:
     ) -> tuple[ViewKnowledge, bool | None]:
         async with self._lock:
             await self.ensure_started()
+            self.stop_pointing()
             step = {"action_type": action_type, "target": target, "value": value}
             origin = self.origin or _origin(self.page.url)
             changed = await _apply_action(self.page, step, origin, self._cursor)
+            self.observed_at = time.monotonic()
             # `_apply_action` ya esperó al cambio; esto solo cubre el último render. Corto cuando
             # el cambio está confirmado y más largo cuando no, que es cuando puede faltar pintura.
             # Es silencio entre la pantalla nueva y la narración, así que no conviene pasarse.
@@ -276,8 +344,16 @@ class LiveBrowser:
             view = await read_view(self.page, label=target or self.page.url)
             return view, changed
 
-    # Captura la pantalla actual (para el vídeo del agente). Best-effort y SIN lock: a ~4 fps no
+    # Captura la pantalla actual (para el vídeo del agente). Best-effort y SIN lock: no
     # debe competir con las acciones; si la página está navegando o ya cerrada, devuelve None.
+    @property
+    def is_alive(self) -> bool:
+        return self._started and self.page is not None and not self.page.is_closed()
+
+    @property
+    def video_ready(self) -> bool:
+        return self.is_alive and self.page.url != "about:blank"
+
     async def screenshot_jpeg(self) -> bytes | None:
         try:
             # timeout corto: no lo cubre ningún `timeout_secs` de tool (lo llama el bucle de vídeo,
@@ -290,6 +366,7 @@ class LiveBrowser:
 
     # Idempotente: seguro llamarlo más de una vez (p. ej. on_client_disconnected + un finally).
     async def close(self) -> None:
+        self.stop_pointing()
         browser, pw = self.browser, self._pw
         self.browser = None  # type: ignore[assignment]
         self._pw = None  # type: ignore[assignment]

@@ -123,6 +123,8 @@
     background:var(--bg);border-bottom:1px solid var(--line)}
   .stagebar .on{display:inline-flex;align-items:center;gap:8px;font-size:11.5px;font-weight:700;
     letter-spacing:.15em;text-transform:uppercase;color:var(--live)}
+  .stagebar #voiceNotice{color:var(--amber-soft);font-size:13px;font-weight:600}
+  .stagebar #voiceNotice:empty{display:none}
   .stagebar .room{margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
   #call{flex:1;min-height:0}
   #call iframe{width:100%;height:100%;border:0;display:block}
@@ -155,7 +157,7 @@
             <span class="hint">Who the agent is on this call.</span>
             <input id="bf-identity" type="text" maxlength="200"
               placeholder="A sales engineer at Acme, a marketing automation platform"
-              value="A product specialist who knows this product inside out and has demoed it hundreds of times" />
+              value="A curious product specialist who discovers the product alongside the visitor" />
           </div>
 
           <div class="bf">
@@ -187,7 +189,7 @@
             <span class="hint">What to lead with, and anything to stay away from.</span>
             <textarea id="bf-focus" rows="4" maxlength="400"
               placeholder="Lead with campaign automation and the reporting. Don't get into pricing."
->For every screen, say what it is FOR and what it would let them do in their week — not what is written on it. Never read metrics, labels or numbers off the screen. Don't comment on whether the demo data looks real; it doesn't matter. Show the two or three things this product is genuinely good at and skip the admin corners.</textarea>
+>Show a useful outcome. Use a visible detail when it changes a decision. Ask only when the answer would change what you do next.</textarea>
           </div>
 
           <div class="bf">
@@ -212,6 +214,7 @@
   <section id="stage" aria-hidden="true">
     <div class="stagebar">
       <span class="on"><span class="livedot"></span>on air</span>
+      <span role="alert" id="voiceNotice"></span>
       <span class="room" id="roomLabel"></span>
     </div>
     <div id="call"></div>
@@ -226,6 +229,7 @@
   const urlInput = document.getElementById('url');
   const statusEl = document.getElementById('status');
   const holder = document.getElementById('call');
+  const stageEl = document.getElementById('stage');
   const roomLabel = document.getElementById('roomLabel');
   const codeInput = document.getElementById('code');
   const setStatus = (t) => { statusEl.textContent = t || ''; };
@@ -297,6 +301,7 @@
     if (callFrame) { try { callFrame.destroy(); } catch (e) {} callFrame = null; }
     holder.innerHTML = '';
     document.body.classList.remove('live');
+    stageEl.setAttribute('aria-hidden', 'true');
     btn.disabled = false; btn.classList.remove('loading');
   }
 
@@ -332,6 +337,7 @@
       try { roomLabel.textContent = new URL(room).pathname.replace('/', ''); } catch (e) {}
 
       document.body.classList.add('live');
+      stageEl.setAttribute('aria-hidden', 'false');
       // SDK de Daily: embebe la llamada y, al pulsar "leave", dispara 'left-meeting' -> volvemos.
       // El bundle UMD expone el global como window.Daily (versiones viejas: window.DailyIframe).
       const DailyLib = window.DailyIframe || window.Daily;
@@ -342,6 +348,13 @@
         iframeStyle: { width: '100%', height: '100%', border: '0' },
       });
       callFrame.on('left-meeting', endCall);
+      const notice = document.getElementById('voiceNotice');
+      notice.textContent = '';
+      callFrame.on('app-message', ({data}) => {
+        if (data?.demo === 'voice_failed') {
+          notice.textContent = 'Voice unavailable. Leave the call and try again later.';
+        }
+      });
       await callFrame.join({ url: room, startVideoOff: true });
       setStatus('');
     } catch (err) {

@@ -45,7 +45,7 @@
 
   let cursor = null;
   let cur = GLYPHS.default; // glifo actual (con su hotspot)
-  const pos = { x: 60, y: 60 }; // posición APUNTADA (hotspot) del cursor
+  const pos = { x: 520, y: 320 }; // posición APUNTADA (hotspot) del cursor
 
   const make = () => {
     if (!document.body || cursor) return;
@@ -53,8 +53,8 @@
     cursor.id = '__demo_cursor';
     cursor.innerHTML = wrap(cur.svg);
     cursor.style.cssText =
-      'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;opacity:0;' +
-      'will-change:transform;transform:translate(60px,60px);' +
+      'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;opacity:1;' +
+      'will-change:transform;transform:translate(' + (pos.x - cur.hx) + 'px,' + (pos.y - cur.hy) + 'px);' +
       'filter:drop-shadow(0 1px 2px rgba(0,0,0,.5));';
     document.body.appendChild(cursor);
   };
@@ -97,7 +97,9 @@
   };
 
   // Teletransporte instantáneo (tras navegar, para que el cursor no cruce toda la pantalla).
+  let motion = 0;
   window.__placeCursor = (x, y) => {
+    ++motion;
     ensure();
     cursor.style.opacity = '1';
     paint(x, y);
@@ -105,7 +107,8 @@
   };
 
   // Movimiento humano: curva Bézier + duración proporcional a la distancia.
-  window.__moveCursor = (x, y) => new Promise((resolve) => {
+  window.__moveCursor = (x, y, pointing = false) => new Promise((resolve) => {
+    const token = ++motion;
     ensure();
     cursor.style.opacity = '1';
     const x0 = pos.x, y0 = pos.y;
@@ -120,11 +123,12 @@
     const curv = (0.08 + Math.random() * 0.16) * dist * (Math.random() < 0.5 ? -1 : 1);
     const cx = mx + nx * curv, cy = my + ny * curv;
 
-    // Duración según distancia (entre 300 y 850 ms) + un pequeño jitter -> velocidad variable.
-    const dur = Math.min(850, Math.max(300, dist * 1.1)) + Math.random() * 80;
+    // Duración según distancia (entre 340 y 650 ms) + un pequeño jitter -> velocidad variable.
+    const dur = pointing ? Math.min(320, 160 + dist * .24) : Math.min(650, Math.max(340, dist * 0.85)) + Math.random() * 40;
     const t0 = performance.now();
 
     const stepFrame = (now) => {
+      if (token !== motion) return resolve();
       let t = (now - t0) / dur;
       if (t >= 1) { finish(); return; }
       const e = smooth(t);
@@ -133,6 +137,28 @@
     };
     requestAnimationFrame(stepFrame);
   });
+
+  // Sólo observamos el viewport. La transcripción nunca se envía al sitio.
+  window.__visibleReferences = () => {
+    const refs = [];
+    const selector = 'td,th,[role=cell],[role=gridcell],a,button,label,[role=option],h1,h2,h3,span,strong,dt,dd,li';
+    for (const el of document.querySelectorAll(selector)) {
+      if (refs.length >= 180) break;
+      const rect = el.getBoundingClientRect();
+      // Mantener el hotspot dentro del destino sin tapar la palabra.
+      const x = rect.left + rect.width * .78, y = rect.top + rect.height * .84;
+      if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight ||
+          !el.contains(document.elementFromPoint(x,y))) continue;
+      const label = el.innerText?.trim() || el.getAttribute('aria-label');
+      if (!label || label.length > 64 || label.includes('\n')) continue;
+      const row = el.closest('tr,[role=row],li');
+      const parent = refs.at(-1);
+      if (parent?.label === label && parent.element.contains(el)) refs.pop();
+      const heading = Boolean(el.closest('th,[role=columnheader]'));
+      refs.push({label, x, y, heading, row:row?.innerText.slice(0,240), element:el});
+    }
+    return refs.map(({element, ...ref}) => ref);
+  };
 
   // "Tap" al clicar: un pulso de escala rápido para que el clic se perciba en el vídeo. Se llama
   // con el cursor ya parado sobre el objetivo (tras el glide), así que no compite con la animación.
@@ -144,7 +170,7 @@
     setTimeout(() => {
       cursor.style.transform = base + ' scale(1)';
       setTimeout(() => { cursor.style.transition = ''; }, 110);
-    }, 90);
+    }, 135);
   };
 
   make();
