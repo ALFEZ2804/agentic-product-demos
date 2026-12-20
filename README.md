@@ -20,7 +20,8 @@ pueden fallar en vivo.
 
 La [demo alojada en Railway](https://demo-pilot-production.up.railway.app/) permite probar el
 [CRM con datos ficticios](https://agentic-demo-crm.vercel.app/) sin código. La llamada usa el
-micrófono y dura hasta tres minutos. La URL es editable dentro del dominio del CRM.
+micrófono y dura hasta tres minutos. En público, el agente abre directamente la URL
+configurada en `LIVE_TARGET_URL`. En modo privado puedes introducir otra aplicación.
 
 ## Requisitos
 
@@ -57,8 +58,8 @@ copy .env.example .env
 
 Playwright descarga su propio Chromium (~150 MB), no usa el Chrome del sistema. Las claves de API
 son tuyas y se ponen en el `.env` local — el repo no las trae. `.env.example` documenta todas; la
-de Deepgram vale como `DEEPGRAM_KEY` o `DEEPGRAM_API_KEY`. `LIVE_TARGET_URL` (opcional) es la URL
-**por defecto**: se usa cuando la landing no manda otra, y el agente la abre al conectar si está disponible.
+de Deepgram vale como `DEEPGRAM_KEY` o `DEEPGRAM_API_KEY`. `LIVE_TARGET_URL` es obligatoria
+en modo público. En privado sirve de respaldo si el cliente no envía otra URL.
 
 ### Conseguir las claves de API
 

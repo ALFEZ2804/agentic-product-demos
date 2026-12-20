@@ -25,7 +25,7 @@ MAX_REQUEST_BYTES = 8192
 
 
 class PublicDemoBody(BaseModel):
-    targetUrl: str = Field(max_length=2048)
+    targetUrl: str | None = Field(default=None, max_length=2048)
     briefing: dict[str, Annotated[str, Field(max_length=400)]] = Field(
         default_factory=dict, max_length=6
     )
@@ -44,6 +44,7 @@ class PublicDemo:
         parsed = urlparse(target_url)
         if parsed.scheme != "https" or parsed.username or parsed.password:
             raise RuntimeError("The public demo target must use HTTPS without credentials")
+        self.target_url = target_url
         self.origin: str = _origin(target_url)
         self._starts: deque[float] = deque()
         self._active = False
@@ -61,7 +62,7 @@ class PublicDemo:
                     raw.extend(chunk)
             payload = PublicDemoStart.model_validate_json(raw)
         except ValidationError:
-            raise HTTPException(400, "Provide a valid CRM URL and briefing.") from None
+            raise HTTPException(400, "Invalid demo request.") from None
         except TimeoutError:
             raise HTTPException(408, "The demo request took too long to arrive.") from None
         return await self.start(payload, background_tasks)
@@ -69,9 +70,9 @@ class PublicDemo:
     async def start(
         self, payload: PublicDemoStart, background_tasks: BackgroundTasks
     ) -> dict[str, str]:
-        target_url = payload.body.targetUrl.strip()
-        if not is_safe_target(target_url) or _origin(target_url) != self.origin:
-            raise HTTPException(400, "Use a URL within the sample CRM")
+        # Older clients still send the URL. Only accept the configured entry point.
+        if payload.body.targetUrl is not None and payload.body.targetUrl != self.target_url:
+            raise HTTPException(400, "The public demo opens the configured sample CRM.")
         if self._active:
             raise HTTPException(429, "A demo is already running. Try again in a few minutes.")
         now = monotonic()
@@ -105,7 +106,7 @@ class PublicDemo:
             args = DailyRunnerArguments(
                 room_url=room.room_url,
                 token=room.token,
-                body=payload.body.model_dump(),
+                body={"targetUrl": self.target_url, "briefing": payload.body.briefing},
             )
             background_tasks.add_task(self._run, args)
             prepared = True
