@@ -15,13 +15,16 @@ def _start_for(url: str) -> PublicDemoStart:
 
 
 @pytest.mark.asyncio
-async def test_public_start_only_uses_the_configured_origin(monkeypatch):
+@pytest.mark.parametrize(
+    "url", ["https://another.example.com/", CRM_URL + "missing", CRM_URL + "?q=x"]
+)
+async def test_public_start_only_uses_the_configured_url(monkeypatch, url):
     configure = AsyncMock()
     monkeypatch.setattr("live.public_demo.configure", configure)
     demo = PublicDemo(CRM_URL)
 
     with pytest.raises(HTTPException) as error:
-        await demo.start(_start_for("https://another.example.com/"), BackgroundTasks())
+        await demo.start(_start_for(url), BackgroundTasks())
 
     assert error.value.status_code == 400
     configure.assert_not_awaited()
@@ -35,7 +38,10 @@ async def test_public_room_allows_one_call_and_caps_room_size(monkeypatch):
     monkeypatch.setattr("live.public_demo.configure", configure)
     demo = PublicDemo(CRM_URL)
 
-    result = await demo.start(_start_for(CRM_URL), BackgroundTasks())
+    tasks = BackgroundTasks()
+    request = PublicDemoStart.model_validate({"body": {"briefing": {"tone": "friendly"}}})
+    result = await demo.start(request, tasks)
+    assert tasks.tasks[0].args[0].body == {"targetUrl": CRM_URL, "briefing": {"tone": "friendly"}}
     with pytest.raises(HTTPException) as error:
         await demo.start(_start_for(CRM_URL), BackgroundTasks())
 
