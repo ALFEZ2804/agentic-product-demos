@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#0b0a08" />
 <title>Agentic Product Demos</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231a160f'/%3E%3Cpath d='M6 14v4m5-9v14m5-18v22m5-16v10m5-7v4' stroke='%23ffab3d' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -15,20 +16,22 @@
     --serif:"Fraunces",Georgia,serif; --sans:"Manrope",system-ui,sans-serif;
   }
   *{box-sizing:border-box;margin:0;padding:0}
-  html,body{height:100%}
   body{
+    min-height:100vh;min-height:100svh;
     background:
       radial-gradient(1100px 640px at 80% -12%, rgba(255,171,61,.10), transparent 60%),
       radial-gradient(760px 520px at 4% 110%, rgba(255,81,56,.06), transparent 55%),
       var(--bg);
     color:var(--ink); font-family:var(--sans); -webkit-font-smoothing:antialiased;
     display:flex; align-items:center; justify-content:center; padding:24px; position:relative;
+    padding:max(24px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right))
+      max(24px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));
   }
   body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:50;opacity:.05;
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
 
   .card{
-    width:100%; max-width:520px; text-align:center; position:relative; z-index:2;
+    width:100%; min-width:0; max-width:520px; text-align:center; position:relative; z-index:2;
   }
   .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;
     letter-spacing:.16em;text-transform:uppercase;color:var(--amber-soft);
@@ -119,7 +122,22 @@
   button.loading::after{content:"";position:absolute;inset:0;margin:auto;width:18px;height:18px;
     border:2.4px solid rgba(26,18,6,.35);border-top-color:#1a1206;border-radius:50%;animation:spin .7s linear infinite}
   @keyframes spin{to{transform:rotate(360deg)}}
-  #status{color:var(--muted);font-size:13px;min-height:18px}
+  #status{color:var(--amber-soft);font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+  #status:empty{display:none}
+  :focus-visible{outline:2px solid var(--amber-soft);outline-offset:3px}
+  .rotate{display:none}
+  .sound{display:block;width:100%;height:clamp(52px,12svh,112px);margin:18px auto;
+    background:radial-gradient(ellipse closest-side,#ffab3d18,transparent)}
+  .mic{font-size:13px;color:var(--muted);line-height:1.5}
+  h1 em{color:var(--amber-soft);white-space:nowrap}
+  .card:has(#brief[open]) .sound{display:none}
+  #url,#code{min-width:0}
+  .briefrow{flex-wrap:wrap}
+  .linkish{min-height:44px}
+  #start{min-height:52px}
+  #start::before{content:"";display:inline-block;width:19px;height:19px;vertical-align:-4px;
+    margin-right:10px;background:currentColor;
+    mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Crect x='9' y='2' width='6' height='13' rx='3'/%3E%3Cpath d='M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6'/%3E%3C/svg%3E") center/contain no-repeat}
 
   /* la llamada, a pantalla completa */
   #stage{position:fixed;inset:0;z-index:40;background:#000;display:flex;flex-direction:column;
@@ -130,63 +148,138 @@
     letter-spacing:.15em;text-transform:uppercase;color:var(--live)}
   .stagebar #voiceNotice{color:var(--amber-soft);font-size:13px;font-weight:600}
   .stagebar #voiceNotice:empty{display:none}
-  .stagebar .room{margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+  .stagebar .room{margin-left:auto;color:var(--muted);font-size:14px}
+  #stage.joining .on{color:var(--amber-soft)}
+  #stage.joining .livedot{background:var(--amber)}
   #call{flex:1;min-height:0}
   #call iframe{width:100%;height:100%;border:0;display:block}
   body.live{overflow:hidden}
+  body.live .card,body.live::after{display:none}
+  #stage{height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  .stagebar{flex-wrap:wrap}
+  .stagebar .room{overflow-wrap:anywhere;min-width:0}
+  .stagebar #voiceNotice{flex:1;min-width:12em}
   body.live #stage{opacity:1;pointer-events:auto}
+  @media(max-width:600px){
+    :root{--muted:#b9ae98;--line:rgba(240,225,200,.18)}
+    .card{max-width:420px}
+    .eyebrow{border:0;background:none;font-size:11px;letter-spacing:.2em}
+    h1{font-size:clamp(34px,10.8vw,52px);margin:0 auto 16px;text-wrap:balance}
+    h1 em{display:block}
+    .sub{font-size:16px;line-height:1.55;text-wrap:pretty;max-width:35ch}
+    form{margin-top:26px;gap:14px}
+    .field{flex-direction:column;gap:12px}
+    #url,#code,.bf input,.bf textarea{width:100%;font-size:16px}
+    #start{min-height:56px;font-size:17px}
+    .brief>summary{min-height:54px;font-size:15px;flex-wrap:wrap}
+    .brief>summary .tag{font-size:10px}
+    .briefbody{gap:18px;padding:4px 14px 14px}
+    .briefintro,.bf .hint,.briefrow .count{font-size:14px}
+    .bf label{font-size:16px}
+    .linkish{font-size:14px}
+    .briefrow{gap:4px 18px}
+    .stagebar .room{display:none}
+    .rotate{display:block;margin-left:auto;font-size:13px;color:var(--ink)}
+    #voiceNotice:not(:empty) ~ .rotate{display:none}
+  }
+  @media(max-height:500px) and (orientation:landscape){
+    .sound,.stagebar .room,#stage:not(.joining) .on,.rotate{display:none}
+    #stage.joining .on{padding:8px 14px}
+    .stagebar{padding:0;border:none}
+    .stagebar #voiceNotice{padding:8px 14px}
+  }
+  @media(prefers-reduced-motion:reduce){
+    .livedot::after{animation:none}
+    #stage,button{transition:none}
+  }
+  #viewer{display:none}
+  .mobile-call #call,.mobile-call .rotate,.mobile-call .room{display:none}
+  .mobile-call #viewer{display:flex;flex-direction:column;min-height:0;flex:1;background:var(--bg)}
+  #overview{position:relative;width:min(100%,36svh);aspect-ratio:16/9;align-self:center;
+    margin:10px auto 0;touch-action:none;cursor:crosshair;overflow:hidden;border-radius:6px}
+  #overview video{display:block;width:100%;height:100%;position:absolute}
+  #window{position:absolute;border:2px solid var(--amber);box-shadow:0 0 0 100vmax #08060475}
+  #pan{overflow:auto;overscroll-behavior:contain;flex:1;min-height:0;min-width:0;
+    background:#10100f;position:relative}
+  #screen{display:block;margin:auto;pointer-events:none}
+  #viewer button{min-width:44px;min-height:44px;background:#28241e;color:var(--ink);
+    box-shadow:none;border:1px solid var(--line);padding:0 12px;font-size:14px}
+  #viewer .tools{display:flex;align-items:center;justify-content:center;gap:6px;padding:8px;flex-wrap:wrap}
+  .mobile-call .on{color:#8fddaf}
+  .mobile-call #voiceNotice:empty ~ .rotate{display:block}
+  #viewer .zoom{font-size:21px;padding:0}
+  #viewer #hangup{background:#be392f;color:white}
+  #viewer #listen{background:var(--amber);color:var(--bg)}
+  #viewer #mic[aria-pressed=true]{color:var(--amber-soft)}
+  #viewer #tip{font-size:12px;line-height:1.4;color:var(--ink);text-align:center;padding:8px}
+  #viewer:not(.ready) #screen{width:100%;opacity:0}
+  #viewer.portrait #overview,#viewer.portrait #tip,
+  .mobile-call:has(#viewer.portrait) #voiceNotice:empty ~ .rotate{display:none}
+  @media(orientation:portrait){
+    .mobile-call:has(#viewer.portrait) #voiceNotice:empty ~ .room{display:block}
+  }
+  #viewer:not(.ready) #overview,#viewer:not(.ready) #tip,
+  #viewer:not(.ready) .zoom,#viewer:not(.ready) #fit{display:none}
+  #viewer:not(.ready) #pan::before{content:"Waiting for the CRM…";position:absolute;inset:0;
+    display:grid;place-items:center;color:var(--amber-soft);font:22px var(--serif)}
+  @media(orientation:landscape){
+    .mobile-call #viewer{flex-direction:row}
+    .mobile-call #overview,.mobile-call #tip,.mobile-call .stagebar .on,
+    .mobile-call #voiceNotice:empty ~ .rotate{display:none}
+    #viewer .tools{flex-direction:column;flex-wrap:nowrap;overflow:auto;justify-content:safe center;padding:5px}
+    #viewer .tools button{font-size:12px;padding:0 6px;min-width:58px;flex-shrink:0}
+    #viewer .tools .zoom{font-size:20px}
+  }
 </style>
 </head>
 <body>
   <div class="card">
     <span class="eyebrow"><span class="livedot"></span>live product demo</span>
-    <h1>See a product demo live.</h1>
+    <svg class="sound" viewBox="0 0 344 104" aria-hidden="true">
+      <defs>
+        <linearGradient id="wave">
+          <stop stop-color="#ffab3d" stop-opacity="0"/>
+          <stop offset=".35" stop-color="#ffab3d"/>
+          <stop offset=".5" stop-color="#ffe2ad"/>
+          <stop offset=".65" stop-color="#ffab3d"/>
+          <stop offset="1" stop-color="#ffab3d" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <path stroke="url(#wave)" stroke-width="3" stroke-linecap="round"
+        d="M4 51v2m7-3v4m7-3v2m7-4v6m7-8v10m7-6v2m7-5v8m7-13v18m7-22v26m7-20v14m7-10v6m7-9v12m7-19v26m7-34v42m7-48v54m7-43v32m7-25v18m7-15v12m7-23v34m7-43v52m7-61v70m7-56v42m7-55v68m7-79v90m7-95v100m7-84v68m7-51v34m7-26v18m7-31v44m7-50v56m7-63v70m7-57v44m7-32v20m7-16v12m7-21v30m7-37v44m7-36v28m7-21v14m7-11v8m7-12v16m7-19v22m7-17v12m7-8v4m7-6v8m7-7v6m7-4v2m7-3v4m7-3v2m7-3v4m7-3v2"/>
+    </svg>
+    <h1>Explore a CRM <em>by voice.</em></h1>
     <p class="sub" id="demo-instructions">The agent shares its browser in a video call and responds to spoken questions.</p>
 
     <form id="form">
-      <div class="field">
-        <input id="url" type="url" aria-label="Product URL" hidden disabled placeholder="https://your-product.com"
-               value="https://agentic-demo-crm.vercel.app/" required />
-        <button id="start" type="submit" disabled>Start the call</button>
-      </div>
-      <details class="brief" id="brief">
+      <details class="brief" id="brief" hidden>
         <summary>Brief the agent<span class="tag">optional</span></summary>
         <div class="briefbody">
-          <p class="briefintro">The agent discovers the product on its own. This is <b>who it is and
-            who it's talking to</b>, so it sells the product instead of reading the screen out loud.
-            It comes filled in with a sales brief that works for any product — <b>edit anything</b>,
-            or make it specific to yours.</p>
+          <p class="briefintro">Edit the examples to tailor the tour. Leave any field blank to skip it.</p>
 
           <div class="bf">
             <label for="bf-identity">Identity</label>
             <span class="hint">Who the agent is on this call.</span>
-            <input id="bf-identity" type="text" maxlength="200"
-              placeholder="A sales engineer at Acme, a marketing automation platform"
-              value="A curious product specialist who discovers the product alongside the visitor" />
+            <textarea id="bf-identity" rows="3" maxlength="200" placeholder="A sales engineer at Acme, a marketing automation platform">A curious product specialist who discovers the product alongside the visitor</textarea>
           </div>
 
           <div class="bf">
             <label for="bf-audience">Presenting to</label>
             <span class="hint">Who's watching and what they care about. This is what changes the demo most.</span>
-            <input id="bf-audience" type="text" maxlength="200"
-              placeholder="A skeptical CFO: cares about ROI and time saved, short on patience"
-              value="Someone deciding whether this is worth their team's time — practical, busy, wants to picture themselves using it" />
+            <textarea id="bf-audience" rows="3" maxlength="200" placeholder="A skeptical CFO: cares about ROI and time saved, short on patience">Someone deciding whether this is worth their team's time — practical, busy, wants to picture themselves using it</textarea>
           </div>
 
           <div class="bf">
             <label for="bf-goal">Goal of the call</label>
             <span class="hint">What a good outcome looks like.</span>
-            <input id="bf-goal" type="text" maxlength="200"
-              placeholder="Get them to book a follow-up with the team"
-              value="They walk away understanding what the product is for and wanting to try it on their own work" />
+            <textarea id="bf-goal" rows="3" maxlength="200" placeholder="Get them to book a follow-up with the team">They walk away understanding what the product is for and wanting to try it on their own work</textarea>
           </div>
 
           <div class="bf">
             <label for="bf-tone">Tone</label>
             <span class="hint">How it should sound.</span>
-            <input id="bf-tone" type="text" maxlength="120"
-              placeholder="Warm and direct, no jargon"
-              value="Warm, confident and concrete — a colleague showing you something genuinely useful" />
+            <textarea id="bf-tone" rows="3" maxlength="120" placeholder="Warm and direct, no jargon">Warm, confident and concrete — a colleague showing you something genuinely useful</textarea>
           </div>
 
           <div class="bf">
@@ -211,18 +304,43 @@
           </div>
         </div>
       </details>
-      <input id="code" type="password" placeholder="Access code" hidden />
-      <div id="status"></div>
+      <input id="code" type="password" aria-label="Access code" placeholder="Access code" hidden />
+      <div class="field">
+        <input id="url" type="url" aria-label="Product URL" hidden disabled placeholder="https://your-product.com"
+               value="https://agentic-demo-crm.vercel.app/" required />
+        <button id="start" type="submit" disabled>Start the call</button>
+      </div>
+      <div id="status" role="status"></div>
+      <p class="mic">Microphone required · Camera off by default</p>
     </form>
   </div>
 
   <section id="stage" aria-hidden="true">
     <div class="stagebar">
-      <span class="on"><span class="livedot"></span>on air</span>
+      <span class="on" role="status"><span class="livedot"></span><span id="callState"></span></span>
       <span role="alert" id="voiceNotice"></span>
-      <span class="room" id="roomLabel"></span>
+      <span class="rotate">Rotate for a wider view</span>
+      <span class="room" id="roomLabel">Live product demo</span>
     </div>
     <div id="call"></div>
+    <div id="viewer">
+      <div id="overview" aria-hidden="true">
+        <video autoplay muted playsinline></video><div id="window"></div>
+      </div>
+      <p id="tip">Tap the overview to jump · Drag the view to explore</p>
+      <div id="pan" tabindex="0" aria-label="Live CRM screen">
+        <video id="screen" autoplay muted playsinline></video>
+      </div>
+      <audio id="speaker" autoplay></audio>
+      <div class="tools">
+        <button id="less" class="zoom" aria-label="Zoom out">−</button>
+        <button id="fit">Fit</button>
+        <button id="more" class="zoom" aria-label="Zoom in">+</button>
+        <button id="mic" aria-pressed="false">Mute</button>
+        <button id="listen" hidden>Play audio</button>
+        <button id="hangup">Leave</button>
+      </div>
+    </div>
   </section>
 
 <script src="https://unpkg.com/@daily-co/daily-js@0.91.0/dist/daily.js"
@@ -236,6 +354,7 @@
   const holder = document.getElementById('call');
   const stageEl = document.getElementById('stage');
   const roomLabel = document.getElementById('roomLabel');
+  const callState = document.getElementById('callState');
   const codeInput = document.getElementById('code');
   const setStatus = (t) => { statusEl.textContent = t || ''; };
 
@@ -280,6 +399,131 @@
   refreshBriefCount();
 
   let callFrame = null;
+  let joinTimer;
+  let publicDemo = true;
+  const viewer = document.getElementById('viewer');
+  const pan = document.getElementById('pan');
+  const screenVideo = document.getElementById('screen');
+  const overview = document.getElementById('overview');
+  const mini = overview.querySelector('video');
+  const speaker = document.getElementById('speaker');
+  const listen = document.getElementById('listen');
+  const mic = document.getElementById('mic');
+  let scale = 1, sourceWidth = 1280, sourceHeight = 720;
+  let videoTimer;
+  function drawWindow() {
+    const w = screenVideo.clientWidth, h = screenVideo.clientHeight;
+    if (!w || !h) return;
+    Object.assign(document.getElementById('window').style, {
+      width: Math.min(100, 100*pan.clientWidth/w)+'%',
+      height: Math.min(100, 100*pan.clientHeight/h)+'%',
+      left: 100*pan.scrollLeft/w+'%', top: 100*pan.scrollTop/h+'%'
+    });
+  }
+  function fitScale() {
+    return Math.min(pan.clientWidth/sourceWidth, pan.clientHeight/sourceHeight);
+  }
+  function setZoom(next, x, y) {
+    if (!viewer.classList.contains('ready')) return;
+    const fit = fitScale();
+    x ??= pan.clientWidth >= sourceWidth*scale ? .5
+      : (pan.clientWidth/2 + pan.scrollLeft)/(sourceWidth*scale);
+    y ??= pan.clientHeight >= sourceHeight*scale ? .5
+      : (pan.clientHeight/2 + pan.scrollTop)/(sourceHeight*scale);
+    scale = Math.max(fit, Math.min(2, next));
+    screenVideo.style.width = sourceWidth*scale+'px';
+    screenVideo.style.marginTop = Math.max(0,(pan.clientHeight-sourceHeight*scale)/2)+'px';
+    pan.scrollTo(x*sourceWidth*scale-pan.clientWidth/2, y*sourceHeight*scale-pan.clientHeight/2);
+    document.getElementById('less').disabled = scale <= fit;
+    document.getElementById('more').disabled = scale >= 2;
+    drawWindow();
+  }
+  function resetView() {
+    if (sourceHeight > sourceWidth || matchMedia('(orientation: landscape)').matches)
+      setZoom(fitScale(), .5, .5);
+    else {
+      const initial = Math.min(1,Math.max(.82,pan.clientWidth/460));
+      setZoom(initial, (184+pan.clientWidth/(2*initial))/1280, 0);
+    }
+  }
+  new ResizeObserver(resetView).observe(pan);
+  pan.addEventListener('scroll', drawWindow);
+  document.getElementById('more').onclick = () => setZoom(scale*1.35);
+  document.getElementById('less').onclick = () => setZoom(scale/1.35);
+  document.getElementById('fit').onclick = () => setZoom(fitScale(),.5,.5);
+  function jump(e) {
+    const rect = overview.getBoundingClientRect();
+    setZoom(Math.max(1,scale), (e.clientX-rect.left)/rect.width, (e.clientY-rect.top)/rect.height);
+  }
+  overview.onpointerdown = e => { overview.setPointerCapture(e.pointerId); jump(e); };
+  overview.onpointermove = e => { if (overview.hasPointerCapture(e.pointerId)) jump(e); };
+  function updateAspect() {
+    if (!screenVideo.videoWidth) return;
+    const portrait = screenVideo.videoHeight > screenVideo.videoWidth;
+    const ratio = screenVideo.videoHeight / screenVideo.videoWidth;
+    if (viewer.classList.contains('ready') && sourceHeight/sourceWidth === ratio &&
+        (portrait || mini.srcObject === screenVideo.srcObject)) return;
+    viewer.classList.toggle('portrait', portrait);
+    sourceWidth = portrait ? 720 : 1280;
+    sourceHeight = sourceWidth * ratio;
+    mini.srcObject = portrait ? null : screenVideo.srcObject;
+    resetView();
+  }
+  screenVideo.onresize = updateAspect;
+  screenVideo.onplaying = () => {
+    if (!screenVideo.srcObject) return;
+    clearTimeout(videoTimer);
+    const notice = document.getElementById('voiceNotice');
+    if (notice.textContent.startsWith('Still waiting') || notice.textContent.startsWith('Tap to play'))
+      notice.textContent = '';
+    updateAspect();
+    if (!viewer.classList.contains('ready')) {
+      viewer.classList.add('ready');
+      resetView();
+    }
+  };
+  function playAudio() {
+    const stream = speaker.srcObject;
+    if (!stream) return;
+    listen.hidden = false;
+    speaker.play().then(() => {
+      if (speaker.srcObject === stream) listen.hidden = true;
+    }).catch(() => {
+      if (speaker.srcObject === stream) listen.hidden = false;
+    });
+  }
+  listen.onclick = playAudio;
+  function syncMedia(frame) {
+    if (frame !== callFrame) return;
+    const remote = Object.values(frame.participants()).find(p => !p.local);
+    for (const [kind, element] of [['audio',speaker],['video',screenVideo]]) {
+      const source = remote?.tracks?.[kind];
+      const track = source?.persistentTrack || source?.track;
+      if (!track || track.readyState === 'ended' || element.srcObject?.getTracks()[0] === track) continue;
+      element.srcObject = new MediaStream([track]);
+      if (kind === 'video') {
+        screenVideo.play().catch(() => {
+          if (element.srcObject) document.getElementById('voiceNotice').textContent = 'Tap to play the video.';
+        });
+      }
+      else playAudio();
+    }
+    const muted = !frame.localAudio();
+    mic.textContent = muted ? 'Unmute' : 'Mute';
+    mic.setAttribute('aria-pressed', String(muted));
+  }
+  pan.onclick = () => {
+    if (screenVideo.srcObject && screenVideo.paused) screenVideo.play().catch(() => {});
+  };
+  mic.onclick = () => {
+    if (!callFrame) return;
+    callFrame.setLocalAudio(!callFrame.localAudio());
+    syncMedia(callFrame);
+  };
+  document.getElementById('hangup').onclick = () => {
+    endCall();
+    setStatus('Call ended.');
+  };
 
   // El servidor decide si /start exige código; solo enseñamos el campo cuando hace falta.
   // sessionStorage para no tener que reescribirlo en cada intento de la misma sesión.
@@ -288,10 +532,16 @@
     .then(cfg => {
       if (typeof cfg?.publicDemo !== 'boolean') throw new Error('Missing demo mode');
       const instructions = document.getElementById('demo-instructions');
-      if (cfg.publicDemo) {
+      publicDemo = cfg.publicDemo;
+      if (publicDemo) {
+        roomLabel.textContent = 'CRM walkthrough';
+        document.getElementById('brief').remove();
         instructions.textContent =
-          'Explore a sample CRM with an AI agent. Ask questions and guide the tour by voice for up to 3 minutes.';
+          'Watch an AI agent navigate a sample CRM. Ask it to find a deal or show the pipeline.';
+        document.querySelector('.mic').textContent = 'Up to 3 min · Microphone required · Camera off';
       } else {
+        document.querySelector('h1').textContent = 'See a product demo live.';
+        document.getElementById('brief').hidden = false;
         urlInput.hidden = urlInput.disabled = false;
         instructions.textContent = 'Enter a web app URL you have permission to demo. ' + instructions.textContent;
       }
@@ -306,20 +556,32 @@
   // Vuelve a la pantalla inicial (la caja de URL) al salir de la llamada. No borra el estado:
   // si venimos de un error, el mensaje debe seguir visible (lo limpia el siguiente intento).
   function endCall() {
-    if (callFrame) { try { callFrame.destroy(); } catch (e) {} callFrame = null; }
+    clearTimeout(joinTimer);
+    clearTimeout(videoTimer);
+    viewer.classList.remove('ready','portrait');
+    stageEl.classList.remove('mobile-call');
+    for (const el of [speaker,screenVideo,mini]) el.srcObject = null;
+    listen.hidden = true;
+    const previous = callFrame;
+    callFrame = null;
+    if (previous) previous.destroy().catch(() => {});
     holder.innerHTML = '';
     document.body.classList.remove('live');
     stageEl.setAttribute('aria-hidden', 'true');
     btn.disabled = false; btn.classList.remove('loading');
+    btn.focus();
   }
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (btn.disabled) return;
-    const briefing = collectBriefing();
     btn.disabled = true; btn.classList.add('loading');
-    setStatus('Creating the room and bringing the agent in…');
+    setStatus('Opening the room… Allow microphone access when prompted.');
+    let frame;
     try {
+      const DailyLib = window.DailyIframe || window.Daily;
+      if (!DailyLib) throw new Error('Video failed to load. Refresh the page and try again.');
+      const mobile = publicDemo && matchMedia('(max-width: 600px), (max-height: 600px) and (pointer: coarse)').matches;
       const code = codeInput.value.trim();
       if (code) sessionStorage.setItem('demoCode', code);
       const res = await fetch('/start', {
@@ -329,7 +591,9 @@
         body: JSON.stringify({
           transport: 'daily',
           createDailyRoom: true,
-          body: { targetUrl: urlInput.disabled ? undefined : urlInput.value.trim(), briefing },
+          body: publicDemo
+            ? {layout: mobile && matchMedia('(orientation: portrait)').matches ? 'portrait' : 'desktop'}
+            : { targetUrl: urlInput.value.trim(), briefing: collectBriefing() },
           dailyRoomProperties: { enable_prejoin_ui: false, start_video_off: true }
         })
       });
@@ -341,30 +605,74 @@
       const data = await res.json();
       const room = data.dailyRoom;
       if (!room) throw new Error('no room');
-      try { roomLabel.textContent = new URL(room).pathname.replace('/', ''); } catch (e) {}
-
       document.body.classList.add('live');
+      stageEl.classList.add('joining');
+      callState.textContent = 'Connecting…';
       stageEl.setAttribute('aria-hidden', 'false');
       // SDK de Daily: embebe la llamada y, al pulsar "leave", dispara 'left-meeting' -> volvemos.
       // El bundle UMD expone el global como window.Daily (versiones viejas: window.DailyIframe).
-      const DailyLib = window.DailyIframe || window.Daily;
-      if (!DailyLib) throw new Error('Daily SDK no cargó');
-      callFrame = DailyLib.createFrame(holder, {
+      stageEl.classList.toggle('mobile-call', mobile);
+      frame = mobile ? DailyLib.createCallObject({ videoSource: false }) : DailyLib.createFrame(holder, {
+        showLocalVideo: !publicDemo,
+        theme: { colors: {
+          accent: '#FFAB3D', accentText: '#1A1206', baseText: '#F3ECDD',
+          background: '#17130D', backgroundAccent: '#2C2319', border: '#493E30',
+          mainAreaBg: '#0B0A08', mainAreaBgAccent: '#251F17', mainAreaText: '#F3ECDD'
+        } },
         showLeaveButton: true,
         showFullscreenButton: true,
         iframeStyle: { width: '100%', height: '100%', border: '0' },
       });
-      callFrame.on('left-meeting', endCall);
+      callFrame = frame;
+      frame.on('left-meeting', () => {
+        if (callFrame !== frame) return;
+        endCall();
+        setStatus('Call ended.');
+      });
       const notice = document.getElementById('voiceNotice');
       notice.textContent = '';
-      callFrame.on('app-message', ({data}) => {
-        if (data?.demo === 'voice_failed') {
+      if (mobile) {
+        mic.disabled = true;
+        for (const event of ['participant-joined','participant-updated','track-started']) {
+          frame.on(event, () => syncMedia(frame));
+        }
+        frame.on('error', () => {
+          if (frame !== callFrame) return;
+          endCall();
+          setStatus('Connection failed. Check microphone permissions and try again.');
+        });
+        frame.on('participant-left', () => {
+          if (frame !== callFrame) return;
+          endCall();
+          setStatus('The agent left the call.');
+        });
+      }
+      frame.on('app-message', ({data}) => {
+        if (callFrame === frame && data?.demo === 'voice_failed') {
           notice.textContent = 'Voice unavailable. Leave the call and try again later.';
         }
       });
-      await callFrame.join({ url: room, startVideoOff: true });
+      joinTimer = setTimeout(() => {
+        if (callFrame !== frame) return;
+        endCall();
+        setStatus('Connection timed out. Check microphone permissions and try again.');
+      }, 45000);
+      await frame.join({ url: room, startVideoOff: true });
+      if (callFrame !== frame) return;
+      clearTimeout(joinTimer);
+      stageEl.classList.remove('joining');
+      callState.textContent = 'Connected';
+      if (mobile) {
+        mic.disabled = false;
+        syncMedia(frame);
+        videoTimer = setTimeout(() => {
+          if (frame === callFrame && !viewer.classList.contains('ready') && !notice.textContent)
+            notice.textContent = 'Still waiting for the agent’s screen.';
+        }, 20000);
+      }
       setStatus('');
     } catch (err) {
+      if (frame && callFrame !== frame) return;
       endCall();
       setStatus('Could not start the call: ' + (err && err.message ? err.message : err));
     }

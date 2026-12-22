@@ -4,7 +4,7 @@ import asyncio
 import os
 from collections import deque
 from time import monotonic, time
-from typing import Annotated
+from typing import Literal
 from urllib.parse import urlparse
 
 from aiohttp import ClientSession, ClientTimeout
@@ -25,10 +25,8 @@ MAX_REQUEST_BYTES = 8192
 
 
 class PublicDemoBody(BaseModel):
+    layout: Literal["desktop", "portrait"] = "desktop"
     targetUrl: str | None = Field(default=None, max_length=2048)
-    briefing: dict[str, Annotated[str, Field(max_length=400)]] = Field(
-        default_factory=dict, max_length=6
-    )
 
 
 class PublicDemoStart(BaseModel):
@@ -106,7 +104,8 @@ class PublicDemo:
             args = DailyRunnerArguments(
                 room_url=room.room_url,
                 token=room.token,
-                body={"targetUrl": self.target_url, "briefing": payload.body.briefing},
+                # Never forward host instructions from a public client, including older UIs.
+                body={"targetUrl": self.target_url, "layout": payload.body.layout},
             )
             background_tasks.add_task(self._run, args)
             prepared = True

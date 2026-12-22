@@ -47,7 +47,7 @@ from pipecat.workers.runner import WorkerRunner
 from playwright.async_api import StorageState
 
 from engine.executor import _origin
-from live.browser import LiveBrowser
+from live.browser import DESKTOP, PORTRAIT, DemoDisplay, LiveBrowser
 from live.knowledge import KnowledgeState
 from live.safety import is_safe_target
 from live.speech_gate import SpeechGate
@@ -351,6 +351,7 @@ async def run_bot(
     runner_args: RunnerArguments,
     *,
     send_video: bool = False,
+    display: DemoDisplay = DESKTOP,
     allowed_origin: str | None = None,
 ) -> None:
     target, url_rejected = _target_url(runner_args)
@@ -360,6 +361,7 @@ async def run_bot(
     # login falso para que el agente teclee y envíe TARGET_EMAIL/TARGET_PASSWORD ahí.
     configured = (os.environ.get("LIVE_TARGET_URL") or "").strip()
     browser = LiveBrowser(
+        display=display,
         storage_state=None if allowed_origin else _auth_state(),
         login_origin=_origin(configured) if configured and not allowed_origin else None,
         allowed_origin=allowed_origin,
@@ -423,7 +425,9 @@ async def _run_session(
     )
 
     gate = SpeechGate(state, browser if send_video else None)
-    video = BrowserVideoTrack(browser, state=state) if send_video else None
+    video = (
+        BrowserVideoTrack(browser, state=state, size=browser.display.pixels) if send_video else None
+    )
     tools = build_tools(
         browser, state, video, gate if send_video else None, has_target=bool(target)
     )
@@ -597,6 +601,10 @@ async def _run_session(
 
 
 async def bot(runner_args: RunnerArguments, *, allowed_origin: str | None = None) -> None:
+    body = getattr(runner_args, "body", None)
+    portrait = allowed_origin and isinstance(body, dict) and body.get("layout") == "portrait"
+    display = PORTRAIT if portrait else DESKTOP
+    width, height = display.pixels
     transport = await create_transport(
         runner_args,
         {
@@ -609,8 +617,8 @@ async def bot(runner_args: RunnerArguments, *, allowed_origin: str | None = None
                 video_out_enabled=True,
                 video_out_is_live=True,
                 video_out_framerate=30,
-                video_out_width=1280,
-                video_out_height=720,
+                video_out_width=width,
+                video_out_height=height,
             ),
         },
     )
@@ -619,6 +627,7 @@ async def bot(runner_args: RunnerArguments, *, allowed_origin: str | None = None
         transport,
         runner_args,
         send_video=isinstance(transport, DailyTransport),
+        display=display,
         allowed_origin=allowed_origin,
     )
 

@@ -10,6 +10,7 @@ import os
 import re
 import time
 import unicodedata
+from dataclasses import dataclass
 
 from playwright.async_api import (
     Browser,
@@ -30,6 +31,21 @@ from engine.perception import ViewKnowledge, read_view
 from live.safety import is_safe_target
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class DemoDisplay:
+    width: int
+    height: int
+    density: int = 1
+
+    @property
+    def pixels(self) -> tuple[int, int]:
+        return self.width * self.density, self.height * self.density
+
+
+DESKTOP = DemoDisplay(1280, 720)
+PORTRAIT = DemoDisplay(360, 640, 2)
 
 
 def _words(text: str) -> str:
@@ -62,7 +78,9 @@ class LiveBrowser:
         headless: bool = True,
         login_origin: str | None = None,
         allowed_origin: str | None = None,
+        display: DemoDisplay = DESKTOP,
     ):
+        self.display = display
         self.storage_state = storage_state
         self.headless = headless
         self.login_origin = login_origin
@@ -74,7 +92,7 @@ class LiveBrowser:
         self.ctx: BrowserContext = None  # type: ignore[assignment]
         self.page: Page = None  # type: ignore[assignment]
         self.origin: str | None = None
-        self._cursor = {"x": 520, "y": 320}  # posición inicial visible del cursor human-like
+        self._cursor = {"x": min(520, display.width // 2), "y": 320}
         self._recent = ""
         self._last_point = 0.0
         self._pointer: asyncio.Task | None = None
@@ -94,8 +112,10 @@ class LiveBrowser:
             self.browser = await self._pw.chromium.launch(headless=self.headless)
             # Una sola resolución para el compositor, la captura y la cámara de Daily.
             self.ctx = await self.browser.new_context(
-                viewport={"width": 1280, "height": 720},
-                device_scale_factor=1,
+                viewport={"width": self.display.width, "height": self.display.height},
+                device_scale_factor=self.display.density,
+                is_mobile=self.display == PORTRAIT,
+                has_touch=self.display == PORTRAIT,
                 storage_state=self.storage_state,
                 service_workers="block" if self.allowed_origin else "allow",
             )

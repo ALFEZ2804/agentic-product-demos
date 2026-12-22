@@ -31,7 +31,8 @@ async def test_public_start_only_uses_the_configured_url(monkeypatch, url):
 
 
 @pytest.mark.asyncio
-async def test_public_room_allows_one_call_and_caps_room_size(monkeypatch):
+@pytest.mark.parametrize("body", [{}, {"layout": "portrait", "briefing": {"tone": "friendly"}}])
+async def test_public_room_only_forwards_crm_and_caps_room_size(monkeypatch, body):
     configure = AsyncMock(
         return_value=SimpleNamespace(room_url="https://call.example.com", token="test")
     )
@@ -39,9 +40,12 @@ async def test_public_room_allows_one_call_and_caps_room_size(monkeypatch):
     demo = PublicDemo(CRM_URL)
 
     tasks = BackgroundTasks()
-    request = PublicDemoStart.model_validate({"body": {"briefing": {"tone": "friendly"}}})
+    request = PublicDemoStart.model_validate({"body": body})
     result = await demo.start(request, tasks)
-    assert tasks.tasks[0].args[0].body == {"targetUrl": CRM_URL, "briefing": {"tone": "friendly"}}
+    assert tasks.tasks[0].args[0].body == {
+        "targetUrl": CRM_URL,
+        "layout": body.get("layout", "desktop"),
+    }
     with pytest.raises(HTTPException) as error:
         await demo.start(_start_for(CRM_URL), BackgroundTasks())
 

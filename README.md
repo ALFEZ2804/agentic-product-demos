@@ -90,7 +90,13 @@ participante, saluda, abre la web y te la enseña **mostrándola como su cámara
 Puedes interrumpirle y pedirle que navegue a una sección o que busque algo, y lo hará en el
 navegador real.
 
-La landing tiene un **briefing opcional** (plegado bajo "Brief the agent"): seis campos —quién es
+La demo pública abre el CRM de muestra e ignora cualquier briefing enviado por el visitante.
+Si inicias la llamada con el móvil en vertical, el agente abre la web a 360 × 640 píxeles
+CSS y envía vídeo a 720 × 1280. La orientación del navegador remoto se fija al entrar.
+Girar el teléfono ajusta el visor sin reiniciar el CRM. Para la vista de escritorio,
+inicia la llamada en horizontal. El visor móvil permite ampliar el vídeo y volver al
+encuadre completo con **Fit**.
+Solo el modo privado ofrece un **briefing opcional** bajo "Brief the agent". Sus seis campos —quién es
 el agente, a quién presenta, objetivo, tono, qué recalcar y vocabulario— que se inyectan en su
 system prompt al arrancar la llamada. Vienen rellenos con un brief de ventas genérico y se pueden
 editar o vaciar; orientan el ángulo y el tono, pero no anulan las reglas de honestidad ni de
