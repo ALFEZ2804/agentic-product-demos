@@ -91,6 +91,8 @@ Puedes interrumpirle y pedirle que navegue a una sección o que busque algo, y l
 navegador real.
 
 La demo pública abre el CRM de muestra e ignora cualquier briefing enviado por el visitante.
+Durante el saludo, el vídeo tiene hasta 7,25 segundos para estabilizarse desde la primera
+imagen. El CRM aparece automáticamente y puedes interrumpir al agente hablando.
 En móvil, pulsa **Start the call** y gira el teléfono a horizontal. La sala se crea al
 girar y el agente muestra el CRM de escritorio. Durante la llamada, el visor y los
 controles conservan la disposición horizontal aunque gires el teléfono. Usa **Fit**

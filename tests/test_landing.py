@@ -56,7 +56,8 @@ async def test_mobile_landing(page: Page, public: bool) -> None:
     await expect(start).to_be_enabled()
 
 
-async def test_public_call_rotation_and_exit(page: Page) -> None:
+@pytest.mark.parametrize("width", [640, 1280])
+async def test_public_call_rotation_and_exit(page: Page, width: int) -> None:
     await page.route("**/*", lambda route: route.abort())
     await page.route("https://demo.test/", lambda route: route.fulfill(path=LANDING))
     await page.route("**/config", lambda route: route.fulfill(json={"publicDemo": True}))
@@ -68,8 +69,8 @@ async def test_public_call_rotation_and_exit(page: Page) -> None:
         window.Daily = { createCallObject(options) {
             window.options = options;
             const canvas = document.createElement('canvas');
-            canvas.width = 1280;
-            canvas.height = 720;
+            canvas.width = window.testWidth;
+            canvas.height = window.testWidth * 9 / 16;
             const ctx = canvas.getContext('2d');
             const [track] = canvas.captureStream(10).getVideoTracks();
             window.draw = () => ctx.fillRect(0,0,canvas.width,canvas.height);
@@ -87,6 +88,7 @@ async def test_public_call_rotation_and_exit(page: Page) -> None:
     await page.set_viewport_size({"width": 375, "height": 667})
     await page.goto("https://demo.test/")
     requests = []
+    await page.evaluate("width => window.testWidth = width", width)
     page.on("request", lambda r: requests.append(r.url) if r.url.endswith("/start") else None)
     await page.locator("#start").click()
     await page.locator("#cancelRotate").click()
@@ -104,6 +106,13 @@ async def test_public_call_rotation_and_exit(page: Page) -> None:
     await expect(page.locator("#callState")).to_have_text("Connected")
     await page.evaluate("window.draw()")
     await expect(page.locator("#viewer.ready")).to_be_visible()
+    await expect(page.locator(".welcome strong")).to_have_text("Sharing my screen")
+    await expect(page.locator(".welcome button:visible")).to_have_count(0)
+    await expect(page.locator(".welcome")).to_be_visible()
+    await page.evaluate("window.events['app-message']({data:{demo:'show_crm'}})")
+    if width == 640:
+        await expect(page.locator(".welcome")).to_be_visible()
+    await expect(page.locator(".welcome")).to_have_count(0)
     await page.wait_for_function("document.querySelector('#screen').clientHeight === 390")
     await page.locator("#more").click()
     assert await page.locator("#pan").evaluate("el => el.scrollWidth > el.clientWidth")
@@ -148,7 +157,8 @@ async def test_desktop_microphone_constraints(page: Page) -> None:
     await page.add_init_script("""
         window.Daily = { createFrame(holder, options) {
             window.options = options;
-            return {on() {}, async join() {}, async destroy() {}};
+            window.events = {};
+            return {on(name, fn) { window.events[name] = fn }, async join() {}, async destroy() {}};
         }};
     """)
     await page.set_viewport_size({"width": 1440, "height": 900})
@@ -156,3 +166,7 @@ async def test_desktop_microphone_constraints(page: Page) -> None:
     await page.locator("#start").click()
     await expect(page.locator("#callState")).to_have_text("Connected")
     assert await page.evaluate("window.options.inputSettings.audio.settings") == MIC_SETTINGS
+    await expect(page.locator(".welcome")).to_be_visible()
+    await expect(page.locator(".welcome button")).to_have_text(["Leave"])
+    await page.evaluate("window.events['app-message']({data:{demo:'show_crm'}})")
+    await expect(page.locator(".welcome")).to_have_count(0)

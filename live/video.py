@@ -27,6 +27,7 @@ class BrowserVideoTrack(FrameProcessor):
         state: KnowledgeState | None = None,
         size: tuple[int, int] = (1280, 720),
         fps: int | None = None,
+        warmup_seconds: float = 0,
     ):
         super().__init__()
         self._browser = browser
@@ -48,6 +49,10 @@ class BrowserVideoTrack(FrameProcessor):
         self._available = asyncio.Event()
         self._published = asyncio.Condition()
         self._last_frame = 0.0
+        self._warmup_seconds = warmup_seconds
+        self._warm_until = 0.0
+        self._warm_image: bytes | None = None
+        self._first_frame = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._stopping = False
         self._publishing = asyncio.Lock()
@@ -86,6 +91,14 @@ class BrowserVideoTrack(FrameProcessor):
             return True
         except TimeoutError:
             return False
+
+    async def wait_for_warmup(self, *, deadline: float) -> None:
+        # La primera captura puede retrasarse si Chromium tarda en abrir la web.
+        try:
+            await asyncio.wait_for(self._first_frame.wait(), timeout=deadline - time.monotonic())
+        except TimeoutError:
+            return
+        await asyncio.sleep(max(0, min(deadline, self._warm_until) - time.monotonic()))
 
     async def _stream(self) -> None:
         await self._browser.ready.wait()
@@ -129,7 +142,7 @@ class BrowserVideoTrack(FrameProcessor):
                     "Page.startScreencast",
                     {
                         "format": "jpeg",
-                        "quality": 80,
+                        "quality": 90 if self._warmup_seconds else 80,
                         "maxWidth": self._size[0],
                         "maxHeight": self._size[1],
                         "everyNthFrame": 1,
@@ -140,8 +153,14 @@ class BrowserVideoTrack(FrameProcessor):
             deadline = 0.0
             while not self._stopping and self._browser.is_alive:
                 try:
-                    await asyncio.wait_for(self._available.wait(), 1)
+                    interval = max(0.1, self._interval) if self._warm_image else 1
+                    await asyncio.wait_for(self._available.wait(), interval)
                 except TimeoutError:
+                    if self._warm_image and time.monotonic() < self._warm_until:
+                        # Reutilizar RGB sin volver a capturar ni marcar una vista como nueva.
+                        await self._send_rgb(self._warm_image)
+                        continue
+                    self._warm_image = None
                     # Cuando la vista queda estática, mantener viva la cámara.
                     jpeg = await self._browser.screenshot_jpeg()
                     if jpeg:
@@ -163,12 +182,18 @@ class BrowserVideoTrack(FrameProcessor):
         async with self._publishing:
             await self._send_image(jpeg)
 
+    async def _send_rgb(self, raw: bytes) -> None:
+        await self.push_frame(OutputImageRawFrame(image=raw, size=self._size, format="RGB"))
+
     async def _send_image(self, jpeg: bytes) -> None:
         raw = await asyncio.to_thread(self._to_raw_rgb, jpeg, self._size)
-        await self.push_frame(OutputImageRawFrame(image=raw, size=self._size, format="RGB"))
+        await self._send_rgb(raw)
         async with self._published:
             if not self._last_frame:
+                self._warm_until = time.monotonic() + self._warmup_seconds
+                self._first_frame.set()
                 turn = self._state.turn if self._state else 0
                 logger.info("turn={} first_video_frame", turn)
             self._last_frame = time.monotonic()
+            self._warm_image = raw if self._last_frame < self._warm_until else None
             self._published.notify_all()

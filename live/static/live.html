@@ -151,7 +151,7 @@
   .stagebar .room{margin-left:auto;color:var(--muted);font-size:14px}
   #stage.joining .on{color:var(--amber-soft)}
   #stage.joining .livedot{background:var(--amber)}
-  #call{flex:1;min-height:0}
+  #call{flex:1;min-height:0;position:relative}
   #call iframe{width:100%;height:100%;border:0;display:block}
   body.live{overflow:hidden}
   body.live .card,body.live::after{display:none}
@@ -242,6 +242,21 @@
   #viewer:not(.ready) .zoom,#viewer:not(.ready) #fit{display:none}
   #viewer:not(.ready) #pan::before{content:"Waiting for the CRM…";position:absolute;inset:0;
     display:grid;place-items:center;color:var(--amber-soft);font:22px var(--serif)}
+  .welcome{position:absolute;inset:0;z-index:2;display:flex;align-items:center;
+    justify-content:center;flex-direction:column;text-align:center;padding:16px;
+    background:radial-gradient(ellipse at center,#281d10,var(--bg) 68%);color:var(--ink)}
+  .welcome strong{font:clamp(26px,4vw,48px)/1.15 var(--serif);margin:18px 0 10px}
+  .welcome p{font-size:15px;color:var(--muted);margin:0 0 20px}
+  .welcome .wave{height:36px;display:flex;align-items:center;gap:5px}
+  .wave i{width:4px;height:100%;border-radius:8px;background:var(--amber-soft);
+    animation:pulseBar 1s ease-in-out infinite alternate}
+  .wave i:nth-child(even){animation-delay:-.65s;height:72%}
+  .wave i:first-child,.wave i:last-child{animation-delay:-.3s;height:42%}
+  @keyframes pulseBar{from{transform:scaleY(.28)}to{transform:scaleY(1)}}
+  .welcome button,#viewer .welcome button{font:600 14px var(--sans);color:var(--amber-soft);
+    background:transparent;border:0;box-shadow:none;padding:12px 16px;min-height:44px}
+  .mobile-call .exitIntro,.mobile-call:has(.welcome) .zoom,.mobile-call:has(.welcome) #fit{display:none}
+  @media(prefers-reduced-motion:reduce){.wave i{animation:none}}
 </style>
 </head>
 <body>
@@ -350,6 +365,14 @@
       <span class="rotate">Rotate for a wider view</span>
       <span class="room" id="roomLabel">Live product demo</span>
     </div>
+    <template id="intro">
+      <div class="welcome">
+        <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <strong role="status">Sharing my screen</strong>
+        <p>You can speak now or follow along.</p>
+        <button class="exitIntro">Leave</button>
+      </div>
+    </template>
     <div id="call"></div>
     <div id="viewer">
       <div id="pan" tabindex="0" aria-label="Live CRM screen">
@@ -454,6 +477,33 @@
   const mic = document.getElementById('mic');
   let scale = 1, sourceWidth = 1280, sourceHeight = 720;
   let videoTimer;
+  let introTimer;
+  let resolutionTimer;
+  let introReady = false;
+  function hideIntro() {
+    clearTimeout(introTimer);
+    clearTimeout(resolutionTimer);
+    resolutionTimer = null;
+    stageEl.querySelector('.welcome')?.remove();
+  }
+  function revealScreen() {
+    if (!introReady || !stageEl.querySelector('.welcome')) return;
+    if (stageEl.classList.contains('mobile-call') &&
+        (!viewer.classList.contains('ready') || screenVideo.videoWidth < 1280)) {
+      // Si la conexión limita la resolución, no tapar la primera explicación.
+      resolutionTimer ??= setTimeout(hideIntro, 800);
+      return;
+    }
+    hideIntro();
+  }
+  function showIntro(mobile) {
+    const intro = document.querySelector('#intro').content.firstElementChild.cloneNode(true);
+    intro.querySelector('.exitIntro').onclick = document.querySelector('#hangup').onclick;
+    (mobile ? pan : holder).append(intro);
+    introTimer = setTimeout(hideIntro, 12000);
+    revealScreen();
+  }
+
   function fitScale() {
     return Math.min(pan.clientWidth/sourceWidth, pan.clientHeight/sourceHeight);
   }
@@ -486,7 +536,7 @@
     sourceHeight = height;
     resetView();
   }
-  screenVideo.onresize = updateAspect;
+  screenVideo.onresize = () => { updateAspect(); revealScreen(); };
   screenVideo.onplaying = () => {
     if (!screenVideo.srcObject) return;
     clearTimeout(videoTimer);
@@ -498,6 +548,7 @@
       viewer.classList.add('ready');
       resetView();
     }
+    revealScreen();
   };
   function playAudio() {
     const stream = speaker.srcObject;
@@ -573,6 +624,8 @@
   // Vuelve a la pantalla inicial (la caja de URL) al salir de la llamada. No borra el estado:
   // si venimos de un error, el mensaje debe seguir visible (lo limpia el siguiente intento).
   function endCall() {
+    hideIntro();
+    introReady = false;
     clearTimeout(joinTimer);
     clearTimeout(videoTimer);
     viewer.classList.remove('ready');
@@ -684,7 +737,13 @@
         });
       }
       frame.on('app-message', ({data}) => {
+        if (callFrame !== frame) return;
+        if (data?.demo === 'show_crm') {
+          introReady = true;
+          revealScreen();
+        }
         if (callFrame === frame && data?.demo === 'voice_failed') {
+          hideIntro();
           notice.textContent = 'Voice unavailable. Leave the call and try again later.';
         }
       });
@@ -697,6 +756,7 @@
       if (callFrame !== frame) return;
       clearTimeout(joinTimer);
       stageEl.classList.remove('joining');
+      if (publicDemo && !notice.textContent) showIntro(mobile);
       callState.textContent = 'Connected';
       if (mobile) {
         mic.disabled = false;
