@@ -37,9 +37,12 @@ async def test_mobile_landing(page: Page, public: bool) -> None:
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     async with page.expect_request("https://demo.test/start") as submitted:
         await start.click()
+        if public:
+            await expect(page.locator("#rotateGate")).to_be_visible()
+            await page.set_viewport_size({"width": 667, "height": 375})
     body = (await submitted.value).post_data_json["body"]
     if public:
-        assert body == {"layout": "portrait"}
+        assert body == {"layout": "desktop"}
     else:
         assert body["briefing"]["tone"] == "Friendly"
         assert body["targetUrl"] == await page.locator("#url").input_value()
@@ -48,8 +51,7 @@ async def test_mobile_landing(page: Page, public: bool) -> None:
     await expect(start).to_be_enabled()
 
 
-@pytest.mark.parametrize("portrait", [True, False])
-async def test_public_call_rotation_and_exit(page: Page, portrait: bool) -> None:
+async def test_public_call_rotation_and_exit(page: Page) -> None:
     await page.route("**/*", lambda route: route.abort())
     await page.route("https://demo.test/", lambda route: route.fulfill(path=LANDING))
     await page.route("**/config", lambda route: route.fulfill(json={"publicDemo": True}))
@@ -61,8 +63,8 @@ async def test_public_call_rotation_and_exit(page: Page, portrait: bool) -> None
         window.Daily = { createCallObject(options) {
             window.options = options;
             const canvas = document.createElement('canvas');
-            canvas.width = window.portrait ? 720 : 1280;
-            canvas.height = window.portrait ? 1280 : 720;
+            canvas.width = 1280;
+            canvas.height = 720;
             const ctx = canvas.getContext('2d');
             const [track] = canvas.captureStream(10).getVideoTracks();
             window.draw = () => ctx.fillRect(0,0,canvas.width,canvas.height);
@@ -79,34 +81,50 @@ async def test_public_call_rotation_and_exit(page: Page, portrait: bool) -> None
     """)
     await page.set_viewport_size({"width": 375, "height": 667})
     await page.goto("https://demo.test/")
-    await page.evaluate("value => window.portrait = value", portrait)
+    requests = []
+    page.on("request", lambda r: requests.append(r.url) if r.url.endswith("/start") else None)
     await page.locator("#start").click()
+    await page.locator("#cancelRotate").click()
+    await page.set_viewport_size({"width": 844, "height": 390})
+    await expect(page.locator("#start")).to_be_enabled()
+    await page.set_viewport_size({"width": 375, "height": 667})
+    await page.locator("#start").click()
+    await expect(page.locator("#rotateGate")).to_be_visible()
+    assert requests == []
+    await page.set_viewport_size({"width": 844, "height": 390})
     await expect(page.locator("#callState")).to_have_text("Connecting…")
     assert await page.evaluate("window.options.videoSource") is False
     await page.evaluate("window.connected()")
     await expect(page.locator("#callState")).to_have_text("Connected")
     await page.evaluate("window.draw()")
-    if portrait:
-        await expect(page.locator("#viewer.ready.portrait")).to_be_visible()
-        await expect(page.locator("#overview")).to_be_hidden()
-        await page.wait_for_function(
-            "document.querySelector('#screen').clientHeight === pan.clientHeight"
-        )
-        assert await page.locator("#pan").evaluate("el => el.scrollWidth === el.clientWidth")
-        await page.locator("#more").click()
-        assert await page.locator("#pan").evaluate("el => el.scrollWidth > el.clientWidth")
-        await page.locator("#fit").click()
-    else:
-        await expect(page.locator("#overview")).to_be_visible()
-        await page.locator("#fit").click()
-        await expect(page.locator("#screen")).to_have_css("width", "375px")
-        await page.locator("#overview").click()
-        await expect(page.locator("#screen")).to_have_css("width", "1280px")
+    await expect(page.locator("#viewer.ready")).to_be_visible()
+    await page.wait_for_function("document.querySelector('#screen').clientHeight === 390")
+    await page.locator("#more").click()
+    assert await page.locator("#pan").evaluate("el => el.scrollWidth > el.clientWidth")
+    await page.locator("#fit").click()
+    await page.set_viewport_size({"width": 375, "height": 667})
+    await expect(page.locator("#rotateGate")).to_be_hidden()
+    await expect(page.locator("#screen")).to_be_in_viewport(ratio=0.99)
+    await page.wait_for_function(
+        """() => {
+        const video = document.querySelector('#screen');
+        const viewport = video.parentElement;
+        return viewport.clientHeight === 375 &&
+            video.clientWidth === viewport.clientWidth &&
+            Math.abs(video.clientHeight - video.clientWidth * 9 / 16) < 1;
+    }""",
+        timeout=3000,
+    )
+    assert await page.locator("#screen").evaluate(
+        "el => !el.paused && el.clientWidth > el.clientHeight"
+    )
     await page.locator("#mic").click()
     await expect(page.locator("#mic")).to_have_text("Unmute")
+    await expect(page.locator("#hangup")).to_be_visible()
     await page.set_viewport_size({"width": 844, "height": 390})
-    await expect(page.locator("#overview")).to_be_hidden()
+    await expect(page.locator("#rotateGate")).to_be_hidden()
     await page.wait_for_function("document.querySelector('#screen').clientHeight === 390")
+    assert requests == ["https://demo.test/start"]
     await page.evaluate("window.events['app-message']({data:{demo:'voice_failed'}})")
     await expect(page.locator("#voiceNotice")).to_be_visible()
     await page.locator("#hangup").click()

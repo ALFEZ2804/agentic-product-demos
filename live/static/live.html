@@ -195,42 +195,53 @@
   }
   #viewer{display:none}
   .mobile-call #call,.mobile-call .rotate,.mobile-call .room{display:none}
-  .mobile-call #viewer{display:flex;flex-direction:column;min-height:0;flex:1;background:var(--bg)}
-  #overview{position:relative;width:min(100%,36svh);aspect-ratio:16/9;align-self:center;
-    margin:10px auto 0;touch-action:none;cursor:crosshair;overflow:hidden;border-radius:6px}
-  #overview video{display:block;width:100%;height:100%;position:absolute}
-  #window{position:absolute;border:2px solid var(--amber);box-shadow:0 0 0 100vmax #08060475}
+  .mobile-call #viewer{display:flex;min-height:0;flex:1;background:var(--bg)}
+  .mobile-call .stagebar{padding:0;border:none}
+  .mobile-call .stagebar .on{display:none}
+  .mobile-call .stagebar #voiceNotice{padding:8px 14px}
+  #rotateGate{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;
+    color:var(--ink);border:0;background:radial-gradient(ellipse at 50% 35%,#281d10,var(--bg) 62%)}
+  #rotateGate::backdrop{background:var(--bg)}
+  .orientation{display:flex;flex-direction:column;align-items:center;text-align:center;
+    padding:24px;gap:16px;justify-content:center;line-height:1.55}
+  #rotateGate .orientation{min-height:100%}
+  .orientation h2{font:500 clamp(30px,8vw,40px)/1.12 var(--serif);letter-spacing:-.02em}
+  .orientation p{max-width:31ch;font-size:16px;color:#d4cbb9}
+  .orientation small{font-size:13px;color:var(--muted);max-width:32ch}
+  .phone{width:142px;flex:none;color:var(--amber-soft);margin-bottom:6px}
+  .phone .device{transform-origin:72px 72px;transform:rotate(-90deg)}
+  @media(prefers-reduced-motion:no-preference){
+    #rotateGate[open] .device{animation:turn 1.1s cubic-bezier(.36,0,.18,1) .32s both}
+  }
+  @keyframes turn{from{transform:rotate(0)}to{transform:rotate(-90deg)}}
+  #cancelRotate{min-height:48px;margin-top:8px;background:transparent;color:var(--amber-soft);
+    border:1px solid #73532e;box-shadow:none}
+  /* Keep the same video, audio and controls mounted through every rotation. */
+  @media(orientation:portrait){
+    #stage.mobile-call{inset:0 auto auto 0;width:100vh;height:100vw;width:100dvh;height:100dvw;
+      transform-origin:top left;transform:rotate(90deg) translateY(-100%);
+      padding:env(safe-area-inset-right) env(safe-area-inset-bottom)
+        env(safe-area-inset-left) env(safe-area-inset-top)}
+    #stage.mobile-call.reverse{transform:rotate(-90deg) translateX(-100%);
+      padding:env(safe-area-inset-left) env(safe-area-inset-top)
+        env(safe-area-inset-right) env(safe-area-inset-bottom)}
+  }
   #pan{overflow:auto;overscroll-behavior:contain;flex:1;min-height:0;min-width:0;
     background:#10100f;position:relative}
   #screen{display:block;margin:auto;pointer-events:none}
   #viewer button{min-width:44px;min-height:44px;background:#28241e;color:var(--ink);
     box-shadow:none;border:1px solid var(--line);padding:0 12px;font-size:14px}
-  #viewer .tools{display:flex;align-items:center;justify-content:center;gap:6px;padding:8px;flex-wrap:wrap}
-  .mobile-call .on{color:#8fddaf}
-  .mobile-call #voiceNotice:empty ~ .rotate{display:block}
-  #viewer .zoom{font-size:21px;padding:0}
+  #viewer .tools{display:flex;align-items:center;gap:6px;flex-direction:column;overflow:auto;
+    justify-content:center;justify-content:safe center;padding:5px}
+  #viewer .tools button{font-size:12px;padding:0 6px;min-width:58px;flex-shrink:0}
+  #viewer .tools .zoom{font-size:20px}
   #viewer #hangup{background:#be392f;color:white}
   #viewer #listen{background:var(--amber);color:var(--bg)}
   #viewer #mic[aria-pressed=true]{color:var(--amber-soft)}
-  #viewer #tip{font-size:12px;line-height:1.4;color:var(--ink);text-align:center;padding:8px}
   #viewer:not(.ready) #screen{width:100%;opacity:0}
-  #viewer.portrait #overview,#viewer.portrait #tip,
-  .mobile-call:has(#viewer.portrait) #voiceNotice:empty ~ .rotate{display:none}
-  @media(orientation:portrait){
-    .mobile-call:has(#viewer.portrait) #voiceNotice:empty ~ .room{display:block}
-  }
-  #viewer:not(.ready) #overview,#viewer:not(.ready) #tip,
   #viewer:not(.ready) .zoom,#viewer:not(.ready) #fit{display:none}
   #viewer:not(.ready) #pan::before{content:"Waiting for the CRM…";position:absolute;inset:0;
     display:grid;place-items:center;color:var(--amber-soft);font:22px var(--serif)}
-  @media(orientation:landscape){
-    .mobile-call #viewer{flex-direction:row}
-    .mobile-call #overview,.mobile-call #tip,.mobile-call .stagebar .on,
-    .mobile-call #voiceNotice:empty ~ .rotate{display:none}
-    #viewer .tools{flex-direction:column;flex-wrap:nowrap;overflow:auto;justify-content:safe center;padding:5px}
-    #viewer .tools button{font-size:12px;padding:0 6px;min-width:58px;flex-shrink:0}
-    #viewer .tools .zoom{font-size:20px}
-  }
 </style>
 </head>
 <body>
@@ -315,6 +326,23 @@
     </form>
   </div>
 
+  <dialog id="rotateGate" aria-labelledby="turnTitle" aria-describedby="turnInfo">
+    <div class="orientation">
+      <svg class="phone" viewBox="0 0 144 144" fill="none" stroke="currentColor"
+           stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path stroke="#ffab3d" d="M37 18Q15 31 12 54m-7-10 7 10 10-7M107 126q22-13 25-36m7 10-7-10-10 7"/>
+        <g class="device">
+          <rect x="45" y="21" width="54" height="102" rx="11" fill="#241b10"/>
+          <path d="M66 28h12m-14 87h16"/>
+          <path stroke="#ffab3d" stroke-width="4" d="M58 69v6m7-11v16m7-23v30m7-22v14m7-10v6"/>
+        </g>
+      </svg>
+      <h2 id="turnTitle">Rotate your phone</h2>
+      <p id="turnInfo">Turn your phone sideways to see the full CRM. Your call will start automatically.</p>
+      <small>Screen not turning? Check your rotation lock.</small>
+      <button id="cancelRotate" type="button" autofocus>Back to demo</button>
+    </div>
+  </dialog>
   <section id="stage" aria-hidden="true">
     <div class="stagebar">
       <span class="on" role="status"><span class="livedot"></span><span id="callState"></span></span>
@@ -324,10 +352,6 @@
     </div>
     <div id="call"></div>
     <div id="viewer">
-      <div id="overview" aria-hidden="true">
-        <video autoplay muted playsinline></video><div id="window"></div>
-      </div>
-      <p id="tip">Tap the overview to jump · Drag the view to explore</p>
       <div id="pan" tabindex="0" aria-label="Live CRM screen">
         <video id="screen" autoplay muted playsinline></video>
       </div>
@@ -404,22 +428,32 @@
   const viewer = document.getElementById('viewer');
   const pan = document.getElementById('pan');
   const screenVideo = document.getElementById('screen');
-  const overview = document.getElementById('overview');
-  const mini = overview.querySelector('video');
+  const rotateGate = document.getElementById('rotateGate');
+  const landscape = matchMedia('(orientation: landscape)');
+  function rememberLandscapeSide() {
+    if (!landscape.matches) return;
+    const angle = window.screen.orientation?.angle ?? window.orientation;
+    if (angle === 90 || angle === 270 || angle === -90)
+      stageEl.classList.toggle('reverse', angle !== 90);
+  }
+  window.screen.orientation?.addEventListener('change', rememberLandscapeSide);
+  landscape.addEventListener('change', rememberLandscapeSide);
+  const mobileViewport = matchMedia('(max-width: 600px), (max-height: 600px) and (pointer: coarse), (pointer: coarse) and (max-width: 1024px)');
+  const cancelRotation = () => rotateGate.close();
+  document.getElementById('cancelRotate').onclick = cancelRotation;
+  window.addEventListener('pagehide', cancelRotation);
+  function startAfterRotation() {
+    if (!rotateGate.open || !landscape.matches || document.hidden) return;
+    rotateGate.close();
+    startCall(true);
+  }
+  landscape.addEventListener('change', startAfterRotation);
+  document.addEventListener('visibilitychange', startAfterRotation);
   const speaker = document.getElementById('speaker');
   const listen = document.getElementById('listen');
   const mic = document.getElementById('mic');
   let scale = 1, sourceWidth = 1280, sourceHeight = 720;
   let videoTimer;
-  function drawWindow() {
-    const w = screenVideo.clientWidth, h = screenVideo.clientHeight;
-    if (!w || !h) return;
-    Object.assign(document.getElementById('window').style, {
-      width: Math.min(100, 100*pan.clientWidth/w)+'%',
-      height: Math.min(100, 100*pan.clientHeight/h)+'%',
-      left: 100*pan.scrollLeft/w+'%', top: 100*pan.scrollTop/h+'%'
-    });
-  }
   function fitScale() {
     return Math.min(pan.clientWidth/sourceWidth, pan.clientHeight/sourceHeight);
   }
@@ -436,37 +470,20 @@
     pan.scrollTo(x*sourceWidth*scale-pan.clientWidth/2, y*sourceHeight*scale-pan.clientHeight/2);
     document.getElementById('less').disabled = scale <= fit;
     document.getElementById('more').disabled = scale >= 2;
-    drawWindow();
   }
   function resetView() {
-    if (sourceHeight > sourceWidth || matchMedia('(orientation: landscape)').matches)
-      setZoom(fitScale(), .5, .5);
-    else {
-      const initial = Math.min(1,Math.max(.82,pan.clientWidth/460));
-      setZoom(initial, (184+pan.clientWidth/(2*initial))/1280, 0);
-    }
+    if (!pan.clientWidth || !pan.clientHeight) return;
+    setZoom(fitScale(), .5, .5);
   }
   new ResizeObserver(resetView).observe(pan);
-  pan.addEventListener('scroll', drawWindow);
   document.getElementById('more').onclick = () => setZoom(scale*1.35);
   document.getElementById('less').onclick = () => setZoom(scale/1.35);
   document.getElementById('fit').onclick = () => setZoom(fitScale(),.5,.5);
-  function jump(e) {
-    const rect = overview.getBoundingClientRect();
-    setZoom(Math.max(1,scale), (e.clientX-rect.left)/rect.width, (e.clientY-rect.top)/rect.height);
-  }
-  overview.onpointerdown = e => { overview.setPointerCapture(e.pointerId); jump(e); };
-  overview.onpointermove = e => { if (overview.hasPointerCapture(e.pointerId)) jump(e); };
   function updateAspect() {
     if (!screenVideo.videoWidth) return;
-    const portrait = screenVideo.videoHeight > screenVideo.videoWidth;
-    const ratio = screenVideo.videoHeight / screenVideo.videoWidth;
-    if (viewer.classList.contains('ready') && sourceHeight/sourceWidth === ratio &&
-        (portrait || mini.srcObject === screenVideo.srcObject)) return;
-    viewer.classList.toggle('portrait', portrait);
-    sourceWidth = portrait ? 720 : 1280;
-    sourceHeight = sourceWidth * ratio;
-    mini.srcObject = portrait ? null : screenVideo.srcObject;
+    const height = sourceWidth * screenVideo.videoHeight / screenVideo.videoWidth;
+    if (height === sourceHeight) return;
+    sourceHeight = height;
     resetView();
   }
   screenVideo.onresize = updateAspect;
@@ -558,9 +575,9 @@
   function endCall() {
     clearTimeout(joinTimer);
     clearTimeout(videoTimer);
-    viewer.classList.remove('ready','portrait');
+    viewer.classList.remove('ready');
     stageEl.classList.remove('mobile-call');
-    for (const el of [speaker,screenVideo,mini]) el.srcObject = null;
+    for (const el of [speaker,screenVideo]) el.srcObject = null;
     listen.hidden = true;
     const previous = callFrame;
     callFrame = null;
@@ -572,16 +589,26 @@
     btn.focus();
   }
 
-  form.addEventListener('submit', async (e) => {
+  form.addEventListener('submit', (e) => {
     e.preventDefault();
+    if (btn.disabled || rotateGate.open) return;
+    const mobile = publicDemo && mobileViewport.matches;
+    if (mobile && !landscape.matches) {
+      rotateGate.showModal();
+      return;
+    }
+    startCall(mobile);
+  });
+
+  async function startCall(mobile) {
     if (btn.disabled) return;
+    if (mobile) rememberLandscapeSide();
     btn.disabled = true; btn.classList.add('loading');
     setStatus('Opening the room… Allow microphone access when prompted.');
     let frame;
     try {
       const DailyLib = window.DailyIframe || window.Daily;
       if (!DailyLib) throw new Error('Video failed to load. Refresh the page and try again.');
-      const mobile = publicDemo && matchMedia('(max-width: 600px), (max-height: 600px) and (pointer: coarse)').matches;
       const code = codeInput.value.trim();
       if (code) sessionStorage.setItem('demoCode', code);
       const res = await fetch('/start', {
@@ -592,7 +619,7 @@
           transport: 'daily',
           createDailyRoom: true,
           body: publicDemo
-            ? {layout: mobile && matchMedia('(orientation: portrait)').matches ? 'portrait' : 'desktop'}
+            ? {layout: 'desktop'}
             : { targetUrl: urlInput.value.trim(), briefing: collectBriefing() },
           dailyRoomProperties: { enable_prejoin_ui: false, start_video_off: true }
         })
@@ -676,7 +703,7 @@
       endCall();
       setStatus('Could not start the call: ' + (err && err.message ? err.message : err));
     }
-  });
+  }
 </script>
 </body>
 </html>
