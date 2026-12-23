@@ -100,7 +100,11 @@ async def config() -> JSONResponse:
 
 
 def _index() -> HTMLResponse:
-    return HTMLResponse((STATIC / "live.html").read_text(encoding="utf-8"))
+    # The call's JS and CSS are inline. Revalidate the document on each visit.
+    return HTMLResponse(
+        (STATIC / "live.html").read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 # Página principal del producto: se registra en / (y en /live como alias). Al importarse este

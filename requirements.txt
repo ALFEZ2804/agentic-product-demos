@@ -2,7 +2,7 @@
 # STT Deepgram, LLM Anthropic, TTS ElevenLabs, VAD Silero
 # (barge-in). Transporte principal Daily (sala de vídeo real); SmallWebRTC embebido queda como
 # alternativa sin cuenta externa (solo audio). Pinneado: la API de pipecat se mueve entre versiones.
-pipecat-ai[webrtc,daily,deepgram,anthropic,elevenlabs,silero,runner]==1.5.0
+pipecat-ai[webrtc,daily,deepgram,anthropic,elevenlabs,silero,runner,rnnoise]==1.5.0
                         # `runner` NO es opcional: el entrypoint (`live/bot.py`, `live/frontend.py`)
                         # importa `pipecat.runner.*`. Los extras traen anthropic, fastapi, uvicorn,
                         # python-dotenv y prebuilt con sus cotas; declararlos sueltos y sin cota daba

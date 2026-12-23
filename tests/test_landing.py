@@ -4,6 +4,11 @@ import pytest
 from playwright.async_api import Page, Route, expect
 
 LANDING = Path(__file__).parents[1] / "live/static/live.html"
+MIC_SETTINGS = {
+    "echoCancellation": True,
+    "noiseSuppression": False,
+    "autoGainControl": False,
+}
 
 
 @pytest.mark.parametrize("public", [True, False])
@@ -94,6 +99,7 @@ async def test_public_call_rotation_and_exit(page: Page) -> None:
     await page.set_viewport_size({"width": 844, "height": 390})
     await expect(page.locator("#callState")).to_have_text("Connecting…")
     assert await page.evaluate("window.options.videoSource") is False
+    assert await page.evaluate("window.options.inputSettings.audio.settings") == MIC_SETTINGS
     await page.evaluate("window.connected()")
     await expect(page.locator("#callState")).to_have_text("Connected")
     await page.evaluate("window.draw()")
@@ -130,3 +136,23 @@ async def test_public_call_rotation_and_exit(page: Page) -> None:
     await page.locator("#hangup").click()
     await expect(page.locator("#start")).to_be_enabled()
     assert await page.evaluate("document.querySelector('#screen').srcObject === null")
+
+
+async def test_desktop_microphone_constraints(page: Page) -> None:
+    await page.route("**/*", lambda route: route.abort())
+    await page.route("https://demo.test/", lambda route: route.fulfill(path=LANDING))
+    await page.route("**/config", lambda route: route.fulfill(json={"publicDemo": True}))
+    await page.route(
+        "**/start", lambda route: route.fulfill(json={"dailyRoom": "https://room.test/"})
+    )
+    await page.add_init_script("""
+        window.Daily = { createFrame(holder, options) {
+            window.options = options;
+            return {on() {}, async join() {}, async destroy() {}};
+        }};
+    """)
+    await page.set_viewport_size({"width": 1440, "height": 900})
+    await page.goto("https://demo.test/")
+    await page.locator("#start").click()
+    await expect(page.locator("#callState")).to_have_text("Connected")
+    assert await page.evaluate("window.options.inputSettings.audio.settings") == MIC_SETTINGS

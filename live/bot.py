@@ -26,6 +26,7 @@ from aiohttp import ClientSession, ClientTimeout
 from dotenv import load_dotenv
 from loguru import logger
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
+from pipecat.audio.filters.rnnoise_filter import RNNoiseFilter
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.frames.frames import LLMFullResponseEndFrame, LLMRunFrame, TTSSpeakFrame
 from pipecat.pipeline.pipeline import Pipeline
@@ -52,6 +53,7 @@ from live.knowledge import KnowledgeState
 from live.safety import is_safe_target
 from live.speech_gate import SpeechGate
 from live.tools import build_tools, open_product
+from live.turns import speaker_turns
 from live.video import BrowserVideoTrack
 from live.voice import DemoVoice
 
@@ -434,7 +436,10 @@ async def _run_session(
     context = LLMContext(tools=ToolsSchema(tools))
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
         context,
-        user_params=LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer()),  # barge-in
+        user_params=LLMUserAggregatorParams(
+            vad_analyzer=SileroVADAnalyzer(),
+            user_turn_strategies=speaker_turns(),
+        ),
     )
 
     # En Daily publicamos la pantalla del navegador como CÁMARA del bot (BrowserVideoTrack justo
@@ -613,6 +618,7 @@ async def bot(runner_args: RunnerArguments, *, allowed_origin: str | None = None
             # Daily: sala real por enlace (tipo Meet). Publicamos la web como CÁMARA del bot.
             "daily": lambda: DailyParams(
                 audio_in_enabled=True,
+                audio_in_filter=RNNoiseFilter(),
                 audio_out_enabled=True,
                 video_out_enabled=True,
                 video_out_is_live=True,

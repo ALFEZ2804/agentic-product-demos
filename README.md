@@ -95,6 +95,12 @@ En móvil, pulsa **Start the call** y gira el teléfono a horizontal. La sala se
 girar y el agente muestra el CRM de escritorio. Durante la llamada, el visor y los
 controles conservan la disposición horizontal aunque gires el teléfono. Usa **Fit**
 para recuperar el encuadre completo después de ampliar.
+
+En Daily, el navegador solicita cancelación de eco y desactiva la ganancia automática
+y la supresión de ruido del micrófono. RNNoise filtra el ruido de entrada en el servidor.
+Para interrumpir al agente mientras habla, di al menos dos palabras que duren en conjunto
+750 ms o más, por ejemplo «espera un momento». Cuando termine, basta una palabra.
+
 Solo el modo privado ofrece un **briefing opcional** bajo "Brief the agent". Sus seis campos —quién es
 el agente, a quién presenta, objetivo, tono, qué recalcar y vocabulario— que se inyectan en su
 system prompt al arrancar la llamada. Vienen rellenos con un brief de ventas genérico y se pueden

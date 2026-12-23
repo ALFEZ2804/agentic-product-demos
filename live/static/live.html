@@ -639,7 +639,16 @@
       // SDK de Daily: embebe la llamada y, al pulsar "leave", dispara 'left-meeting' -> volvemos.
       // El bundle UMD expone el global como window.Daily (versiones viejas: window.DailyIframe).
       stageEl.classList.toggle('mobile-call', mobile);
-      frame = mobile ? DailyLib.createCallObject({ videoSource: false }) : DailyLib.createFrame(holder, {
+      // Keep acoustic echo cancellation on the device. Pipecat filters input noise.
+      const inputSettings = {
+        audio: { settings: {
+          echoCancellation: true,
+          noiseSuppression: false,
+          autoGainControl: false,
+        } },
+      };
+      frame = mobile ? DailyLib.createCallObject({ videoSource: false, inputSettings }) : DailyLib.createFrame(holder, {
+        inputSettings,
         showLocalVideo: !publicDemo,
         theme: { colors: {
           accent: '#FFAB3D', accentText: '#1A1206', baseText: '#F3ECDD',
