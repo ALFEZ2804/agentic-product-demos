@@ -1,5 +1,17 @@
 import asyncio
+import re
 from dataclasses import dataclass, field
+
+# Solo enviar equivalencias conocidas, nunca texto libre de la página.
+_MONEY = {"\u20ac": "euros", "\u00a3": "pounds", "$": "ambiguous symbol, do not assume USD"}
+
+
+def _currency_hints(content: str) -> str:
+    return "; ".join(
+        f"{symbol} means {unit}"
+        for symbol, unit in _MONEY.items()
+        if re.search(rf"(?:{re.escape(symbol)}\s*\d|\d\s*{re.escape(symbol)})", content)
+    )
 
 
 @dataclass(slots=True)
@@ -19,6 +31,7 @@ class KnowledgeState:
     sections: list[Section] = field(default_factory=list)
     current: str | None = None  # etiqueta/título de la vista en pantalla ahora
 
+    currency_hints: str = ""
     turn: int = 0
     voice_failed: bool = False
     active_section: str | None = None
@@ -45,10 +58,12 @@ class KnowledgeState:
         if self.active_section:
             self.add_section(self.active_section, title, content)
         elif self.url:
+            self.currency_hints = _currency_hints(content)
             self.landing = content
             self.current = title or self.current
 
     def note_landing(self, url: str, title: str, content: str, nav: list[str]) -> None:
+        self.currency_hints = _currency_hints(content)
         self.sections.clear()
         self.active_section = None
         self.url = url
@@ -58,6 +73,7 @@ class KnowledgeState:
         self.current = title or "Home"
 
     def add_section(self, label: str, title: str, summary: str) -> None:
+        self.currency_hints = _currency_hints(summary)
         self.active_section = label
         for section in self.sections:
             if section.label == label:

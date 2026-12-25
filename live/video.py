@@ -52,7 +52,6 @@ class BrowserVideoTrack(FrameProcessor):
         self._warmup_seconds = warmup_seconds
         self._warm_until = 0.0
         self._warm_image: bytes | None = None
-        self._first_frame = asyncio.Event()
         self._task: asyncio.Task | None = None
         self._stopping = False
         self._publishing = asyncio.Lock()
@@ -91,14 +90,6 @@ class BrowserVideoTrack(FrameProcessor):
             return True
         except TimeoutError:
             return False
-
-    async def wait_for_warmup(self, *, deadline: float) -> None:
-        # La primera captura puede retrasarse si Chromium tarda en abrir la web.
-        try:
-            await asyncio.wait_for(self._first_frame.wait(), timeout=deadline - time.monotonic())
-        except TimeoutError:
-            return
-        await asyncio.sleep(max(0, min(deadline, self._warm_until) - time.monotonic()))
 
     async def _stream(self) -> None:
         await self._browser.ready.wait()
@@ -191,7 +182,6 @@ class BrowserVideoTrack(FrameProcessor):
         async with self._published:
             if not self._last_frame:
                 self._warm_until = time.monotonic() + self._warmup_seconds
-                self._first_frame.set()
                 turn = self._state.turn if self._state else 0
                 logger.info("turn={} first_video_frame", turn)
             self._last_frame = time.monotonic()

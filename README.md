@@ -19,8 +19,8 @@ apps con anti-bot, login social/OAuth o captcha, y UIs muy dinámicas tipo canva
 pueden fallar en vivo.
 
 La [demo alojada en Railway](https://demo-pilot-production.up.railway.app/) permite probar el
-[CRM con datos ficticios](https://agentic-demo-crm.vercel.app/) sin código. La llamada usa el
-micrófono y dura hasta tres minutos. En público, el agente abre directamente la URL
+[CRM con datos ficticios](https://agentic-demo-crm.vercel.app/) sin código. La llamada dura
+hasta tres minutos y puedes entrar con el micrófono apagado. En público, el agente abre la URL
 configurada en `LIVE_TARGET_URL`. En modo privado puedes introducir otra aplicación.
 
 ## Requisitos
@@ -85,21 +85,45 @@ python -m live.bot --host 127.0.0.1 --port 3000
 
 Ejecuta el comando con el intérprete de `.venv` activo. Abre **http://localhost:3000**, pega la URL
 y pulsa **Start the call**. Se crea una sala de vídeo
-real (Daily) embebida en la página; entras, permites el micrófono, y el agente entra como
+real (Daily) embebida en la página. Por defecto, el navegador pide acceso al micrófono. El agente entra como
 participante, saluda, abre la web y te la enseña **mostrándola como su cámara** mientras la narra.
 Puedes interrumpirle y pedirle que navegue a una sección o que busque algo, y lo hará en el
 navegador real.
 
 La demo pública abre el CRM de muestra e ignora cualquier briefing enviado por el visitante.
-Durante el saludo, el vídeo tiene hasta 7,25 segundos para estabilizarse desde la primera
-imagen. El CRM aparece automáticamente y puedes interrumpir al agente hablando.
-En móvil, pulsa **Start the call** y gira el teléfono a horizontal. La sala se crea al
+En llamadas públicas y privadas, el visor propio espera a recibir 1280 × 720 antes de
+mostrar la pantalla automáticamente. Si la resolución tarda en subir, puedes elegir
+**Show lower-quality preview**. El agente espera a que el visor confirme que la imagen
+está en pantalla antes de empezar la explicación automática. Si la espera se alarga
+tras el saludo, te pregunta una vez por tu trabajo. Puedes interrumpirlo en cualquier
+momento. Si ves **Retry screen sync**, púlsalo para reenviar la confirmación.
+
+En la demo pública en móvil, pulsa **Start the call** y gira el teléfono a horizontal. La sala se crea al
 girar y el agente muestra el CRM de escritorio. Durante la llamada, el visor y los
 controles conservan la disposición horizontal aunque gires el teléfono. Usa **Fit**
 para recuperar el encuadre completo después de ampliar.
 
-En Daily, el navegador solicita cancelación de eco y desactiva la ganancia automática
-y la supresión de ruido del micrófono. RNNoise filtra el ruido de entrada en el servidor.
+Si la voz suena metálica o con interferencias, pulsa **Mute** mientras habla el agente.
+La demo pide a Daily que libere el micrófono para que el dispositivo pueda salir del modo
+de comunicaciones. También puedes marcar **Start with mic off** antes de iniciar la llamada.
+Para hablar, pulsa **Unmute**, permite el acceso si el navegador lo pide y espera a que se
+active el micrófono. El cambio de perfil de audio depende del dispositivo y de si otras
+aplicaciones siguen usando el micrófono.
+
+Si también ocurre con el micro apagado en Windows, compara la misma voz con las
+[mejoras de audio desactivadas](https://support.microsoft.com/es-es/windows/hardware/audio/fix-distorted-or-crackling-audio-in-windows)
+en Configuración → Sistema → Sonido → Altavoces. Si el sonido no cambia, recupera el ajuste
+anterior. La página no modifica la configuración de Windows.
+
+El cliente pide a Daily cancelación de eco, ganancia automática y supresión de ruido
+con el aislamiento de voz del sistema desactivado. RNNoise sigue filtrando la entrada
+en el servidor.
+
+En Chromium de escritorio con `AudioContext.setSinkId`, la llamada usa el visor propio
+y reproduce la pista remota con `latencyHint: "playback"`. Si se suspende la salida
+al cambiar de dispositivo, pulsa **Play audio**. El visor móvil conserva el audio
+nativo y los demás navegadores de escritorio usan Daily Prebuilt.
+
 Para interrumpir al agente mientras habla, di al menos dos palabras que duren en conjunto
 750 ms o más, por ejemplo «espera un momento». Cuando termine, basta una palabra.
 
@@ -134,7 +158,7 @@ librerías de sistema: sin eso el build pasa pero el navegador revienta en runti
 imagen tiene que ir en paralelo con la versión de `playwright` de `requirements.txt`.
 
 Configura en el servicio `ANTHROPIC_API_KEY`, `DEEPGRAM_KEY` (o `DEEPGRAM_API_KEY`),
-`ELEVENLABS_API_KEY` y `DAILY_API_KEY` antes de desplegar.
+`ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` y `DAILY_API_KEY` antes de desplegar.
 `.env.example` documenta los ajustes opcionales. Usa claves exclusivas de la demo, con cuotas
 o límites por proveedor cuando estén disponibles. `.dockerignore` excluye los ficheros de entorno
 y la sesión local del navegador.
@@ -178,6 +202,12 @@ y la sesión local del navegador.
 - **`live/video.py`** publica la cámara de Daily a 720p. Conserva el último fotograma de Chromium
   y usa JPEG cuando el compositor deja de emitir. `DEMO_VIDEO_FPS` limita la frecuencia objetivo
   entre 4 y 30 fps. El valor inicial es 30. Medir recepción y CPU antes de ajustarlo.
+- **`live/static/live.html`** intenta mostrar la pantalla al recibir `show_crm` tras el
+  saludo o a los 12 segundos de entrar en la sala. El visor propio comprueba la resolución
+  y Daily Prebuilt comprueba que la pista está lista para reproducirse, ya que el iframe
+  no expone las dimensiones del vídeo. Al retirar la bienvenida, la página envía
+  `screen_visible` y espera `screen_confirmed`. El plazo de 12 segundos por sí solo
+  nunca dispara la explicación. Si falta vídeo a los 20 segundos, se muestra un aviso.
 - **`engine/`** — motor de percepción/actuación del navegador que usa `live/`: `perception.py`
   (lee la vista: árbol de accesibilidad limpiado + tabla y campos extraídos como datos),
   `executor.py` (aplica las acciones), `explorer.py` (`render_html`), `cursor.py` (cursor visible).
@@ -211,6 +241,14 @@ nunca llega como un hecho), la memoria de la llamada y la mecánica del gate de 
 Las pruebas automáticas sin red cubren también la selección, la detección de cambios,
 las interrupciones y el fallo de síntesis. Para comprobar el producto completo hacen falta
 llamadas reales. Consulta [el diagnóstico inicial](DIAGNOSIS.md) y [el plan de validación](PLAN.md).
+
+Para comprobar los microcortes en Windows, abre `chrome://webrtc-internals` antes de
+la llamada en Chrome. Conversa al menos dos turnos con micrófono y altavoces, sin cascos.
+Comprueba que se oye la voz continua y que el agente entiende las preguntas sin
+interrumpirse con su propio eco. Si hay cortes, compara los incrementos de
+`removedSamplesForAcceleration`, `concealedSamples` y `packetsLost` en la pista
+`inbound-rtp` de audio con los momentos en que los oyes. Un contador aislado no
+identifica la causa.
 
 ## Límites de las acciones
 

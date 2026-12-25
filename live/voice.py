@@ -15,6 +15,7 @@ from pipecat.frames.frames import (
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.elevenlabs.tts import ElevenLabsHttpTTSService
 
+from .audio_diagnostics import AudioDiagnostics
 from .knowledge import KnowledgeState
 
 
@@ -22,6 +23,7 @@ class DemoVoice(ElevenLabsHttpTTSService):
     def __init__(self, *, state: KnowledgeState, **kwargs):
         super().__init__(stop_frame_timeout_s=15, **kwargs)
         self.session = state
+        self.diagnostics: AudioDiagnostics | None = None
         self.failed_contexts: set[str] = set()
 
     async def push_frame(self, frame: Frame, direction=FrameDirection.DOWNSTREAM) -> None:
@@ -47,6 +49,7 @@ class DemoVoice(ElevenLabsHttpTTSService):
             return
         for attempt in range(2):
             audible = False
+            buffered_until = None
             error = ""
             async for frame in super().run_tts(text, context_id):
                 if turn != self.session.turn:
@@ -74,6 +77,14 @@ class DemoVoice(ElevenLabsHttpTTSService):
                     audible = True
                     logger.info(
                         "turn={} first_pcm_ms={:.0f}", turn, (time.monotonic() - start) * 1000
+                    )
+                if (
+                    self.diagnostics
+                    and self.diagnostics.active
+                    and isinstance(frame, TTSAudioRawFrame)
+                ):
+                    buffered_until = self.diagnostics.source(
+                        buffered_until, frame.num_frames / frame.sample_rate
                     )
                 yield frame
             if audible and not error:

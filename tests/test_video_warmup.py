@@ -26,6 +26,5 @@ async def test_static_warmup_reuses_first_image_without_faking_a_new_view():
     browser.screenshot_jpeg.assert_not_awaited()
     track._to_raw_rgb.assert_called_once()
     track._warm_until = first
-    await asyncio.wait_for(track.wait_for_warmup(deadline=first + 12), timeout=0.2)
     await track._publish(b"next")
     assert track._warm_image is None

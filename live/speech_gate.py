@@ -7,10 +7,12 @@ from pipecat.frames.frames import (
     BotStoppedSpeakingFrame,
     Frame,
     LLMFullResponseEndFrame,
+    TTSAudioRawFrame,
     TTSTextFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
+from .audio_diagnostics import AudioDiagnostics
 from .knowledge import KnowledgeState
 
 
@@ -19,6 +21,7 @@ class SpeechGate(FrameProcessor):
         super().__init__()
         self.browser = browser
         self.session = state
+        self.diagnostics: AudioDiagnostics | None = None
         self._speaking = False
         self._started = asyncio.Event()  # se activa cuando el bot empieza a hablar
         self._stopped = asyncio.Event()  # se activa cuando el bot deja de hablar
@@ -39,8 +42,14 @@ class SpeechGate(FrameProcessor):
         await super().process_frame(frame, direction)
         if isinstance(frame, BotStartedSpeakingFrame):
             self._mark(True)
+            if self.diagnostics:
+                self.diagnostics.last_write = None
         elif isinstance(frame, BotStoppedSpeakingFrame):
             self._mark(False)
+            if self.diagnostics:
+                self.diagnostics.last_write = None
+        elif isinstance(frame, TTSAudioRawFrame) and self.diagnostics and self.diagnostics.active:
+            self.diagnostics.written(frame.num_frames / frame.sample_rate)
         elif isinstance(frame, LLMFullResponseEndFrame):
             if done := frame.metadata.pop("demo_narration", None):
                 done.set()

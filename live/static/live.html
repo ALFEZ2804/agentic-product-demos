@@ -27,7 +27,7 @@
     padding:max(24px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right))
       max(24px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));
   }
-  body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:50;opacity:.05;
+  body:not(.live)::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:50;opacity:.05;
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
 
   .card{
@@ -39,7 +39,7 @@
   .eyebrow .livedot{color:#ffc453}
   .livedot{width:7px;height:7px;border-radius:50%;background:currentColor;
     position:relative}
-  .livedot::after{content:"";position:absolute;inset:0;border-radius:inherit;
+  .eyebrow .livedot::after{content:"";position:absolute;inset:0;border-radius:inherit;
     background:currentColor;animation:pulse 2s infinite}
   @keyframes pulse{0%{opacity:.5}70%,100%{transform:scale(3.5);opacity:0}}
   h1{font-family:var(--serif);font-weight:500;letter-spacing:-.02em;line-height:1.05;
@@ -129,6 +129,9 @@
   .sound{display:block;width:100%;height:clamp(52px,12svh,112px);margin:18px auto;
     background:radial-gradient(ellipse closest-side,#ffab3d18,transparent)}
   .mic{font-size:13px;color:var(--muted);line-height:1.5}
+  .mic label{display:inline-flex;align-items:center;gap:8px;min-height:44px;
+    color:var(--ink);cursor:pointer}
+  .mic input{width:17px;height:17px;accent-color:var(--amber)}
   h1 em{color:var(--amber-soft);white-space:nowrap}
   .card:has(#brief[open]) .sound{display:none}
   #url,#code{min-width:0}
@@ -154,7 +157,7 @@
   #call{flex:1;min-height:0;position:relative}
   #call iframe{width:100%;height:100%;border:0;display:block}
   body.live{overflow:hidden}
-  body.live .card,body.live::after{display:none}
+  body.live .card{display:none}
   #stage{height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right)
     env(safe-area-inset-bottom) env(safe-area-inset-left)}
   .stagebar{flex-wrap:wrap}
@@ -190,12 +193,12 @@
     .stagebar #voiceNotice{padding:8px 14px}
   }
   @media(prefers-reduced-motion:reduce){
-    .livedot::after{animation:none}
+    .eyebrow .livedot::after{animation:none}
     #stage,button{transition:none}
   }
   #viewer{display:none}
-  .mobile-call #call,.mobile-call .rotate,.mobile-call .room{display:none}
-  .mobile-call #viewer{display:flex;min-height:0;flex:1;background:var(--bg)}
+  .custom-call #call,.custom-call .rotate,.mobile-call .room{display:none}
+  .custom-call #viewer{display:flex;min-height:0;flex:1;background:var(--bg)}
   .mobile-call .stagebar{padding:0;border:none}
   .mobile-call .stagebar .on{display:none}
   .mobile-call .stagebar #voiceNotice{padding:8px 14px}
@@ -234,13 +237,17 @@
   #viewer .tools{display:flex;align-items:center;gap:6px;flex-direction:column;overflow:auto;
     justify-content:center;justify-content:safe center;padding:5px}
   #viewer .tools button{font-size:12px;padding:0 6px;min-width:58px;flex-shrink:0}
+  .custom-call:not(.mobile-call) #viewer{flex-direction:column}
+  .custom-call:not(.mobile-call) #viewer .tools{flex-direction:row;flex-wrap:wrap;gap:8px;padding:8px}
+  .custom-call:not(.mobile-call) #viewer .tools button:not(.zoom){font-size:14px;padding:0 12px}
+  .mobile-call #fullscreen{display:none}
   #viewer .tools .zoom{font-size:20px}
   #viewer #hangup{background:#be392f;color:white}
   #viewer #listen{background:var(--amber);color:var(--bg)}
   #viewer #mic[aria-pressed=true]{color:var(--amber-soft)}
-  #viewer:not(.ready) #screen{width:100%;opacity:0}
+  #viewer:not(.ready) #screen,.joining #screen{width:100%;visibility:hidden}
   #viewer:not(.ready) .zoom,#viewer:not(.ready) #fit{display:none}
-  #viewer:not(.ready) #pan::before{content:"Waiting for the CRM…";position:absolute;inset:0;
+  .joining #pan::before{content:"Connecting…";position:absolute;inset:0;
     display:grid;place-items:center;color:var(--amber-soft);font:22px var(--serif)}
   .welcome{position:absolute;inset:0;z-index:2;display:flex;align-items:center;
     justify-content:center;flex-direction:column;text-align:center;padding:16px;
@@ -248,15 +255,13 @@
   .welcome strong{font:clamp(26px,4vw,48px)/1.15 var(--serif);margin:18px 0 10px}
   .welcome p{font-size:15px;color:var(--muted);margin:0 0 20px}
   .welcome .wave{height:36px;display:flex;align-items:center;gap:5px}
-  .wave i{width:4px;height:100%;border-radius:8px;background:var(--amber-soft);
-    animation:pulseBar 1s ease-in-out infinite alternate}
-  .wave i:nth-child(even){animation-delay:-.65s;height:72%}
-  .wave i:first-child,.wave i:last-child{animation-delay:-.3s;height:42%}
-  @keyframes pulseBar{from{transform:scaleY(.28)}to{transform:scaleY(1)}}
+  .wave i{width:4px;height:100%;border-radius:8px;background:var(--amber-soft)}
+  .wave i:nth-child(even){height:72%}
+  .wave i:first-child,.wave i:last-child{height:42%}
   .welcome button,#viewer .welcome button{font:600 14px var(--sans);color:var(--amber-soft);
     background:transparent;border:0;box-shadow:none;padding:12px 16px;min-height:44px}
-  .mobile-call .exitIntro,.mobile-call:has(.welcome) .zoom,.mobile-call:has(.welcome) #fit{display:none}
-  @media(prefers-reduced-motion:reduce){.wave i{animation:none}}
+  #viewer .welcome .preview{border:1px solid #73532e}
+  #viewer .exitIntro,#viewer:has(.welcome) .zoom,#viewer:has(.welcome) #fit{display:none}
 </style>
 </head>
 <body>
@@ -337,7 +342,11 @@
         <button id="start" type="submit" disabled>Start the call</button>
       </div>
       <div id="status" role="status"></div>
-      <p class="mic">Microphone required · Camera off by default</p>
+      <div class="mic">
+        <label><input id="startMuted" type="checkbox" aria-describedby="micHint"/>Start with mic off</label>
+        <p id="micHint">Listen first and unmute when you want to speak.</p>
+        <p id="callInfo">Camera off by default</p>
+      </div>
     </form>
   </div>
 
@@ -362,6 +371,7 @@
     <div class="stagebar">
       <span class="on" role="status"><span class="livedot"></span><span id="callState"></span></span>
       <span role="alert" id="voiceNotice"></span>
+      <button id="retryScreen" hidden>Retry screen sync</button>
       <span class="rotate">Rotate for a wider view</span>
       <span class="room" id="roomLabel">Live product demo</span>
     </div>
@@ -369,13 +379,14 @@
       <div class="welcome">
         <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
         <strong role="status">Sharing my screen</strong>
-        <p>You can speak now or follow along.</p>
+        <p></p>
+        <button class="preview" hidden>Show lower-quality preview</button>
         <button class="exitIntro">Leave</button>
       </div>
     </template>
     <div id="call"></div>
     <div id="viewer">
-      <div id="pan" tabindex="0" aria-label="Live CRM screen">
+      <div id="pan" tabindex="0" aria-label="Shared screen">
         <video id="screen" autoplay muted playsinline></video>
       </div>
       <audio id="speaker" autoplay></audio>
@@ -383,6 +394,7 @@
         <button id="less" class="zoom" aria-label="Zoom out">−</button>
         <button id="fit">Fit</button>
         <button id="more" class="zoom" aria-label="Zoom in">+</button>
+        <button id="fullscreen" hidden>Full screen</button>
         <button id="mic" aria-pressed="false">Mute</button>
         <button id="listen" hidden>Play audio</button>
         <button id="hangup">Leave</button>
@@ -445,7 +457,7 @@
 
   refreshBriefCount();
 
-  let callFrame = null;
+  let activeCall = null;
   let joinTimer;
   let publicDemo = true;
   const viewer = document.getElementById('viewer');
@@ -475,35 +487,130 @@
   const speaker = document.getElementById('speaker');
   const listen = document.getElementById('listen');
   const mic = document.getElementById('mic');
+  const fullscreen = document.getElementById('fullscreen');
+  fullscreen.hidden = !document.fullscreenEnabled;
+  fullscreen.onclick = () => {
+    const change = document.fullscreenElement ? document.exitFullscreen() : stageEl.requestFullscreen();
+    change.catch(() => { fullscreen.hidden = true; });
+  };
+  document.addEventListener('fullscreenchange', () => {
+    fullscreen.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+  });
+  const startMuted = document.getElementById('startMuted');
+  const notice = document.getElementById('voiceNotice');
+  const retryScreen = document.getElementById('retryScreen');
+  const micError = 'Mic unavailable. Check permissions and tap Unmute to retry.';
+  const voiceError = 'Voice unavailable. Leave the call and try again later.';
   let scale = 1, sourceWidth = 1280, sourceHeight = 720;
   let videoTimer;
+  let audioTimer;
   let introTimer;
-  let resolutionTimer;
   let introReady = false;
   function hideIntro() {
     clearTimeout(introTimer);
-    clearTimeout(resolutionTimer);
-    resolutionTimer = null;
     stageEl.querySelector('.welcome')?.remove();
   }
   function revealScreen() {
-    if (!introReady || !stageEl.querySelector('.welcome')) return;
-    if (stageEl.classList.contains('mobile-call') &&
-        (!viewer.classList.contains('ready') || screenVideo.videoWidth < 1280)) {
-      // Si la conexión limita la resolución, no tapar la primera explicación.
-      resolutionTimer ??= setTimeout(hideIntro, 800);
+    const intro = stageEl.querySelector('.welcome');
+    const call = activeCall;
+    if (!intro || !call || !introReady) return;
+    if (!stageEl.classList.contains('custom-call')) {
+      // Prebuilt owns the video element. It exposes track state, not decoded dimensions.
+      if (Object.values(call.frame.participants()).some(
+          p => !p.local && p.tracks?.video?.state === 'playable')) presentScreen(call);
       return;
     }
-    hideIntro();
+    if (!viewer.classList.contains('ready')) return;
+    // Daily can start at 320×180. A playing track alone does not mean text is readable.
+    if (screenVideo.videoWidth < 1280 || screenVideo.videoHeight < 720) {
+      intro.querySelector('strong').textContent = 'Waiting for HD';
+      intro.querySelector('.preview').hidden = false;
+      return;
+    }
+    presentScreen(call);
   }
-  function showIntro(mobile) {
+  function presentScreen(call) {
+    if (call !== activeCall) return;
+    hideIntro();
+    call.screenVisible = true;
+    call.confirmed = false;
+    confirmScreen(call);
+  }
+  function confirmScreen(call, attempt = 1) {
+    if (!call || call !== activeCall || !call.screenVisible || call.confirmed) return;
+    clearTimeout(call.confirmTimer);
+    retryScreen.hidden = true;
+    // sendAppMessage returns immediately. Only the agent's reply proves delivery.
+    call.confirmTimer = setTimeout(() => {
+      if (call !== activeCall || !call.screenVisible || call.confirmed) return;
+      if (attempt < 3) confirmScreen(call, attempt + 1);
+      else retryScreen.hidden = false;
+    }, 1500);
+    try {
+      call.frame.sendAppMessage({demo:'screen_visible'}, '*');
+    } catch {
+      console.warn('Could not confirm the screen is visible.');
+    }
+  }
+  retryScreen.onclick = () => confirmScreen(activeCall);
+  function updateIntroMic(muted) {
+    const hint = stageEl.querySelector('.welcome p');
+    if (hint) hint.textContent = muted
+      ? 'Your mic is off. Unmute to ask a question.'
+      : 'You can speak now or follow along.';
+  }
+  function showIntro(custom) {
+    const call = activeCall;
+    if (call.screenVisible) {
+      try {
+        call.frame.sendAppMessage({demo:'screen_hidden'}, '*');
+      } catch {
+        console.warn('Could not report the video interruption.');
+      }
+    }
+    call.screenVisible = false;
+    call.confirmed = false;
+    retryScreen.hidden = true;
     const intro = document.querySelector('#intro').content.firstElementChild.cloneNode(true);
     intro.querySelector('.exitIntro').onclick = document.querySelector('#hangup').onclick;
-    (mobile ? pan : holder).append(intro);
-    introTimer = setTimeout(hideIntro, 12000);
+    intro.querySelector('.preview').onclick = () => presentScreen(call);
+    (custom ? pan : holder).append(intro);
+    updateIntroMic(!activeCall.frame.localAudio());
+    introTimer = setTimeout(() => {
+      introReady = true;
+      revealScreen();
+    }, 12000);
     revealScreen();
   }
+  function waitForVideo(call) {
+    clearTimeout(videoTimer);
+    if (viewer.classList.contains('ready')) return;
+    videoTimer = setTimeout(() => {
+      if (call !== activeCall || viewer.classList.contains('ready')) return;
+      const title = stageEl.querySelector('.welcome strong');
+      if (title) title.textContent = 'Screen unavailable. Leave the call and try again.';
+    }, 20000);
+  }
 
+  async function reportAudio(frame) {
+    let latest;
+    try {
+      latest = (await frame.getNetworkStats())?.stats?.latest;
+    } catch {
+      // El servidor puede seguir midiendo aunque Daily no dé estadísticas.
+    }
+    if (frame !== activeCall?.frame) return;
+    try {
+      await frame.sendAppMessage({
+        demo: 'audio_diagnostics',
+        loss: Number.isFinite(latest?.audioRecvPacketLoss) ? latest.audioRecvPacketLoss : null,
+        jitter: Number.isFinite(latest?.audioRecvJitter) ? latest.audioRecvJitter : null,
+      }, '*');
+    } catch {
+      // La ausencia de estadísticas nunca debe interrumpir la llamada.
+    }
+    if (frame === activeCall?.frame) audioTimer = setTimeout(() => reportAudio(frame), 2000);
+  }
   function fitScale() {
     return Math.min(pan.clientWidth/sourceWidth, pan.clientHeight/sourceHeight);
   }
@@ -540,8 +647,7 @@
   screenVideo.onplaying = () => {
     if (!screenVideo.srcObject) return;
     clearTimeout(videoTimer);
-    const notice = document.getElementById('voiceNotice');
-    if (notice.textContent.startsWith('Still waiting') || notice.textContent.startsWith('Tap to play'))
+    if (notice.textContent.startsWith('Tap to play'))
       notice.textContent = '';
     updateAspect();
     if (!viewer.classList.contains('ready')) {
@@ -550,43 +656,158 @@
     }
     revealScreen();
   };
-  function playAudio() {
+  async function withTimeout(promise, ms) {
+    let timer;
+    try {
+      return await Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Timed out')), ms);
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  function isMobileDevice() {
+    const platform = navigator.userAgentData?.platform || '';
+    return navigator.userAgentData?.mobile || /Android/i.test(platform) ||
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+  function createPlaybackContext() {
+    const Context = window.AudioContext || window.webkitAudioContext;
+    if (isMobileDevice() || !/\b(?:Chrome|HeadlessChrome|Chromium|Edg)\//.test(navigator.userAgent) ||
+        typeof Context?.prototype?.setSinkId !== 'function') return null;
+    try {
+      return new Context({latencyHint: 'playback'});
+    } catch {
+      console.warn('Web Audio unavailable. Using native playback.');
+      return null;
+    }
+  }
+  function updatePlayback(call) {
+    if (call !== activeCall) return;
+    // A muted element can play successfully even while the audible output is suspended.
+    listen.hidden = !speaker.srcObject || (call.playing && !speaker.paused &&
+      (!call.context || call.context.state === 'running'));
+  }
+  speaker.onplaying = speaker.onpause = () => {
+    if (!activeCall || !speaker.srcObject) return;
+    activeCall.playing = !speaker.paused;
+    updatePlayback(activeCall);
+  };
+  async function resumePlayback(call) {
+    try {
+      await withTimeout(call.context.resume(), 1500);
+    } catch {
+      // The next user gesture can retry even if the device never settled resume().
+      console.warn('Audio output did not resume.');
+    }
+    updatePlayback(call);
+  }
+  async function playAudio(call) {
     const stream = speaker.srcObject;
     if (!stream) return;
-    listen.hidden = false;
-    speaker.play().then(() => {
-      if (speaker.srcObject === stream) listen.hidden = true;
-    }).catch(() => {
-      if (speaker.srcObject === stream) listen.hidden = false;
-    });
+    try {
+      await withTimeout(speaker.play(), 1500);
+    } catch {
+      if (stream !== speaker.srcObject || call !== activeCall) return;
+      call.playing = false;
+      updatePlayback(call);
+      return;
+    }
+    if (stream !== speaker.srcObject || call !== activeCall) return;
+    call.playing = true;
+    updatePlayback(call);
   }
-  listen.onclick = playAudio;
-  function syncMedia(frame) {
-    if (frame !== callFrame) return;
-    const remote = Object.values(frame.participants()).find(p => !p.local);
-    for (const [kind, element] of [['audio',speaker],['video',screenVideo]]) {
-      const source = remote?.tracks?.[kind];
-      const track = source?.persistentTrack || source?.track;
-      if (!track || track.readyState === 'ended' || element.srcObject?.getTracks()[0] === track) continue;
-      element.srcObject = new MediaStream([track]);
-      if (kind === 'video') {
-        screenVideo.play().catch(() => {
-          if (element.srcObject) document.getElementById('voiceNotice').textContent = 'Tap to play the video.';
-        });
+  listen.onclick = async () => {
+    const call = activeCall;
+    const stream = speaker.srcObject;
+    if (!call || !stream) return;
+    listen.disabled = true;
+    const resume = call.context && call.context.state !== 'running' ? resumePlayback(call) : null;
+    await Promise.all([resume, playAudio(call)]);
+    if (call === activeCall && speaker.srcObject === stream) listen.disabled = false;
+  };
+  function detachAudio(call) {
+    call.source?.disconnect();
+    call.source = null;
+    call.playing = false;
+    speaker.srcObject = null;
+    speaker.muted = false;
+    speaker.volume = 1;
+    listen.hidden = true;
+    listen.disabled = false;
+  }
+  function syncAudio(call, track) {
+    if (speaker.srcObject?.getAudioTracks()[0] === track) return;
+    detachAudio(call);
+    if (!track) return;
+    const stream = new MediaStream([track]);
+    if (call.context) {
+      try {
+        call.source = call.context.createMediaStreamSource(stream);
+        call.source.connect(call.context.destination);
+        // Keep the WebRTC element attached for Chromium, with exactly one audible output.
+        speaker.muted = true;
+        speaker.volume = 0;
+      } catch {
+        console.warn('Could not route remote audio. Using native playback.');
+        detachAudio(call);
+        void closePlaybackContext(call);
       }
-      else playAudio();
+    }
+    speaker.srcObject = stream;
+    track.addEventListener('ended', () => {
+      if (speaker.srcObject === stream) detachAudio(call);
+    }, {once: true, signal: call.controller.signal});
+    void playAudio(call);
+  }
+  function liveTrack(source) {
+    if (source?.state === 'off') return;
+    if (source?.persistentTrack?.readyState === 'live') return source.persistentTrack;
+    if (source?.track?.readyState === 'live') return source.track;
+  }
+  function syncMedia(call) {
+    if (call !== activeCall) return;
+    const frame = call.frame;
+    const remote = Object.values(frame.participants()).find(p => !p.local);
+    syncAudio(call, liveTrack(remote?.tracks?.audio));
+    const video = liveTrack(remote?.tracks?.video);
+    if (screenVideo.srcObject?.getVideoTracks()[0] !== video) {
+      if (screenVideo.srcObject) {
+        viewer.classList.remove('ready');
+        screenVideo.srcObject = null;
+        if (!stageEl.classList.contains('joining')) {
+          hideIntro();
+          showIntro(true);
+          waitForVideo(call);
+        }
+      }
+      if (video) attachVideo(call, video);
     }
     const muted = !frame.localAudio();
+    updateIntroMic(muted);
+    if (!muted && notice.textContent === micError) notice.textContent = '';
     mic.textContent = muted ? 'Unmute' : 'Mute';
     mic.setAttribute('aria-pressed', String(muted));
+  }
+  function attachVideo(call, video) {
+    screenVideo.srcObject = new MediaStream([video]);
+    video.addEventListener('ended', () => syncMedia(call), {once:true, signal:call.controller.signal});
+    screenVideo.play().catch(() => {
+      if (call === activeCall && screenVideo.srcObject?.getVideoTracks()[0] === video &&
+          notice.textContent !== micError && notice.textContent !== voiceError)
+        notice.textContent = 'Tap to play the video.';
+    });
   }
   pan.onclick = () => {
     if (screenVideo.srcObject && screenVideo.paused) screenVideo.play().catch(() => {});
   };
   mic.onclick = () => {
-    if (!callFrame) return;
-    callFrame.setLocalAudio(!callFrame.localAudio());
-    syncMedia(callFrame);
+    const call = activeCall;
+    if (!call?.frame) return;
+    if (call.frame.localAudio()) call.frame.setLocalAudio(false, { forceDiscardTrack: true });
+    else call.frame.setLocalAudio(true);
+    syncMedia(call);
   };
   document.getElementById('hangup').onclick = () => {
     endCall();
@@ -606,7 +827,7 @@
         document.getElementById('brief').remove();
         instructions.textContent =
           'Watch an AI agent navigate a sample CRM. Ask it to find a deal or show the pipeline.';
-        document.querySelector('.mic').textContent = 'Up to 3 min · Microphone required · Camera off';
+        document.getElementById('callInfo').textContent = 'Up to 3 min · Camera off';
       } else {
         document.querySelector('h1').textContent = 'See a product demo live.';
         document.getElementById('brief').hidden = false;
@@ -621,31 +842,59 @@
     })
     .catch(() => setStatus('Could not load the demo settings. Please refresh the page.'));
 
-  // Vuelve a la pantalla inicial (la caja de URL) al salir de la llamada. No borra el estado:
-  // si venimos de un error, el mensaje debe seguir visible (lo limpia el siguiente intento).
-  function endCall() {
+  async function closePlaybackContext(call) {
+    const context = call.context;
+    call.context = null;
+    if (!context || context.state === 'closed') return;
+    try {
+      await withTimeout(context.close(), 1500);
+    } catch {
+      console.warn('Could not close the audio output.');
+    }
+  }
+  async function endCall() {
+    const call = activeCall;
+    if (!call) return;
+    activeCall = null;
+    call.controller.abort();
+    clearTimeout(call.confirmTimer);
+    retryScreen.hidden = true;
     hideIntro();
     introReady = false;
+    clearTimeout(audioTimer);
     clearTimeout(joinTimer);
     clearTimeout(videoTimer);
     viewer.classList.remove('ready');
-    stageEl.classList.remove('mobile-call');
-    for (const el of [speaker,screenVideo]) el.srcObject = null;
-    listen.hidden = true;
-    const previous = callFrame;
-    callFrame = null;
-    if (previous) previous.destroy().catch(() => {});
-    holder.innerHTML = '';
+    stageEl.classList.remove('custom-call', 'mobile-call', 'joining');
+    if (document.fullscreenElement === stageEl) void document.exitFullscreen();
+    screenVideo.srcObject = null;
+    detachAudio(call);
     document.body.classList.remove('live');
     stageEl.setAttribute('aria-hidden', 'true');
-    btn.disabled = false; btn.classList.remove('loading');
-    btn.focus();
+    // Daily allows one call object at a time. Finish teardown before enabling another call.
+    let released = true;
+    try {
+      if (call.frame) await withTimeout(call.frame.destroy(), 5000);
+    } catch {
+      released = false;
+      setStatus('Could not close the call. Refresh the page before trying again.');
+    } finally {
+      await closePlaybackContext(call);
+    }
+    holder.replaceChildren();
+    btn.classList.remove('loading');
+    if (released) {
+      btn.disabled = false;
+      startMuted.disabled = false;
+      btn.focus();
+    }
   }
+  window.addEventListener('pagehide', endCall);
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     if (btn.disabled || rotateGate.open) return;
-    const mobile = publicDemo && mobileViewport.matches;
+    const mobile = publicDemo && mobileViewport.matches && isMobileDevice();
     if (mobile && !landscape.matches) {
       rotateGate.showModal();
       return;
@@ -656,14 +905,27 @@
   async function startCall(mobile) {
     if (btn.disabled) return;
     if (mobile) rememberLandscapeSide();
+    const startAudioOff = startMuted.checked;
+    startMuted.disabled = true;
     btn.disabled = true; btn.classList.add('loading');
-    setStatus('Opening the room… Allow microphone access when prompted.');
-    let frame;
+    setStatus(startAudioOff ? 'Opening the room…' : 'Opening the room… Allow microphone access when prompted.');
+    const call = {controller: new AbortController(), frame: null, context: null, source: null};
+    activeCall = call;
     try {
       const DailyLib = window.DailyIframe || window.Daily;
       if (!DailyLib) throw new Error('Video failed to load. Refresh the page and try again.');
+      if (!window.RTCPeerConnection || DailyLib.supportedBrowser?.().supported === false)
+        throw new Error('This browser does not support the call. Try a current browser with WebRTC.');
       const code = codeInput.value.trim();
       if (code) sessionStorage.setItem('demoCode', code);
+      // Run in the submit gesture, before /start. Mobile can start from an orientation change.
+      call.context = createPlaybackContext();
+      const custom = mobile || !!call.context;
+      if (call.context) {
+        call.context.addEventListener('statechange', () => updatePlayback(call),
+          {signal: call.controller.signal});
+        void resumePlayback(call);
+      }
       const res = await fetch('/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(code ? { 'X-Demo-Code': code } : {}) },
@@ -677,12 +939,14 @@
           dailyRoomProperties: { enable_prejoin_ui: false, start_video_off: true }
         })
       });
+      if (call !== activeCall) return;
       if (res.status === 401) throw new Error('wrong access code');
       if (!res.ok) {
         const error = await res.json().catch(() => ({}));
         throw new Error(typeof error.detail === 'string' ? error.detail : 'start ' + res.status);
       }
       const data = await res.json();
+      if (call !== activeCall) return;
       const room = data.dailyRoom;
       if (!room) throw new Error('no room');
       document.body.classList.add('live');
@@ -692,16 +956,18 @@
       // SDK de Daily: embebe la llamada y, al pulsar "leave", dispara 'left-meeting' -> volvemos.
       // El bundle UMD expone el global como window.Daily (versiones viejas: window.DailyIframe).
       stageEl.classList.toggle('mobile-call', mobile);
-      // Keep acoustic echo cancellation on the device. Pipecat filters input noise.
+      stageEl.classList.toggle('custom-call', custom);
       const inputSettings = {
         audio: { settings: {
           echoCancellation: true,
-          noiseSuppression: false,
-          autoGainControl: false,
+          noiseSuppression: true,
+          autoGainControl: true,
+          voiceIsolation: false,
         } },
       };
-      frame = mobile ? DailyLib.createCallObject({ videoSource: false, inputSettings }) : DailyLib.createFrame(holder, {
-        inputSettings,
+      const mediaOptions = { inputSettings, startAudioOff, startVideoOff: true };
+      const frame = custom ? DailyLib.createCallObject({ ...mediaOptions, videoSource: false }) : DailyLib.createFrame(holder, {
+        ...mediaOptions,
         showLocalVideo: !publicDemo,
         theme: { colors: {
           accent: '#FFAB3D', accentText: '#1A1206', baseText: '#F3ECDD',
@@ -712,63 +978,93 @@
         showFullscreenButton: true,
         iframeStyle: { width: '100%', height: '100%', border: '0' },
       });
-      callFrame = frame;
+      call.frame = frame;
       frame.on('left-meeting', () => {
-        if (callFrame !== frame) return;
+        if (call !== activeCall) return;
         endCall();
         setStatus('Call ended.');
       });
-      const notice = document.getElementById('voiceNotice');
       notice.textContent = '';
-      if (mobile) {
+      if (custom) {
         mic.disabled = true;
-        for (const event of ['participant-joined','participant-updated','track-started']) {
-          frame.on(event, () => syncMedia(frame));
+        for (const event of ['participant-joined','participant-updated','track-started','track-stopped']) {
+          frame.on(event, () => syncMedia(call));
         }
         frame.on('error', () => {
-          if (frame !== callFrame) return;
+          if (call !== activeCall) return;
           endCall();
-          setStatus('Connection failed. Check microphone permissions and try again.');
+          setStatus(startAudioOff ? 'Connection failed. Check your network and try again.'
+            : 'Connection failed. Check microphone permissions or start with mic off.');
         });
         frame.on('participant-left', () => {
-          if (frame !== callFrame) return;
+          if (call !== activeCall) return;
           endCall();
           setStatus('The agent left the call.');
         });
+        frame.on('camera-error', () => {
+          if (call !== activeCall) return;
+          if (notice.textContent !== voiceError) notice.textContent = micError;
+        });
+      } else {
+        // Prebuilt mutes its own button first. Release capture once per transition,
+        // even on devices that keep the communications profile while muted.
+        let micWasOn = false;
+        frame.on('participant-updated', ({ participant }) => {
+          if (call !== activeCall) return;
+          if (!participant.local) {
+            revealScreen();
+            return;
+          }
+          const wasOn = micWasOn;
+          micWasOn = frame.localAudio();
+          updateIntroMic(!micWasOn);
+          if (wasOn && micWasOn === false) frame.setLocalAudio(false, { forceDiscardTrack: true });
+        });
+        frame.on('joined-meeting', () => {
+          if (call === activeCall) micWasOn = frame.localAudio();
+        });
       }
       frame.on('app-message', ({data}) => {
-        if (callFrame !== frame) return;
+        if (call !== activeCall) return;
         if (data?.demo === 'show_crm') {
           introReady = true;
-          revealScreen();
+          if (call.screenVisible) confirmScreen(call);
+          else revealScreen();
         }
-        if (callFrame === frame && data?.demo === 'voice_failed') {
-          hideIntro();
-          notice.textContent = 'Voice unavailable. Leave the call and try again later.';
+        if (data?.demo === 'screen_confirmed' && call.screenVisible) {
+          call.confirmed = true;
+          clearTimeout(call.confirmTimer);
+          retryScreen.hidden = true;
+        }
+        if (data?.demo === 'voice_failed') {
+          if (!custom) hideIntro();
+          notice.textContent = voiceError;
         }
       });
       joinTimer = setTimeout(() => {
-        if (callFrame !== frame) return;
+        if (call !== activeCall) return;
         endCall();
-        setStatus('Connection timed out. Check microphone permissions and try again.');
+        setStatus(startAudioOff ? 'Connection timed out. Check your network and try again.'
+          : 'Connection timed out. Check microphone permissions or start with mic off.');
       }, 45000);
-      await frame.join({ url: room, startVideoOff: true });
-      if (callFrame !== frame) return;
+      await frame.join({ url: room, startVideoOff: true, startAudioOff });
+      if (call !== activeCall) return;
+      if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+          && new URLSearchParams(location.search).get('audioDebug') === '1') {
+        void reportAudio(frame);
+      }
       clearTimeout(joinTimer);
       stageEl.classList.remove('joining');
-      if (publicDemo && !notice.textContent) showIntro(mobile);
+      if (custom || notice.textContent !== voiceError) showIntro(custom);
       callState.textContent = 'Connected';
-      if (mobile) {
+      if (custom) {
         mic.disabled = false;
-        syncMedia(frame);
-        videoTimer = setTimeout(() => {
-          if (frame === callFrame && !viewer.classList.contains('ready') && !notice.textContent)
-            notice.textContent = 'Still waiting for the agent’s screen.';
-        }, 20000);
+        syncMedia(call);
       }
+      waitForVideo(call);
       setStatus('');
     } catch (err) {
-      if (frame && callFrame !== frame) return;
+      if (call !== activeCall) return;
       endCall();
       setStatus('Could not start the call: ' + (err && err.message ? err.message : err));
     }
